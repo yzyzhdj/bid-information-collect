@@ -1,10 +1,98 @@
 from datetime import datetime, timedelta
-from flask import Blueprint, request, jsonify
+from flask import Blueprint, request, jsonify, g
 from bid_collector.db.mysql_helper import db_manager
-from bid_collector.web.auth import generate_api_key, hash_api_key, require_admin_token
+from bid_collector.web.auth import generate_api_key, hash_api_key, hash_password, require_admin_token, create_admin_session, validate_admin_session, destroy_admin_session
 from loguru import logger
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/api/admin")
+
+
+def _ensure_default_admin():
+    try:
+        row = db_manager.query_one("SELECT id FROM admin_users WHERE username = 'admin'")
+        if not row:
+            db_manager.execute(
+                "INSERT INTO admin_users (username, password_hash, display_name) VALUES (%s, %s, %s)",
+                ("admin", hash_password("xiujun"), "系统管理员"),
+            )
+            logger.info("默认管理员账号已创建: admin")
+    except Exception as e:
+        logger.warning(f"检查默认管理员: {e}")
+
+
+_ensure_default_admin()
+
+
+@admin_bp.route("/login", methods=["POST"])
+def admin_login():
+    try:
+        data = request.get_json(silent=True) or {}
+        username = data.get("username", "").strip()
+        password = data.get("password", "").strip()
+
+        if not username or not password:
+            return jsonify({"code": 400, "message": "用户名和密码不能为空"}), 400
+
+        row = db_manager.query_one(
+            "SELECT id, username, password_hash, display_name, is_active FROM admin_users WHERE username = %s",
+            (username,),
+        )
+
+        if not row:
+            return jsonify({"code": 401, "message": "用户名或密码错误"}), 401
+
+        if not row["is_active"]:
+            return jsonify({"code": 403, "message": "账号已被禁用"}), 403
+
+        if row["password_hash"] != hash_password(password):
+            return jsonify({"code": 401, "message": "用户名或密码错误"}), 401
+
+        token = create_admin_session(username)
+
+        db_manager.execute(
+            "UPDATE admin_users SET last_login_at = NOW(), last_login_ip = %s WHERE id = %s",
+            (request.remote_addr, row["id"]),
+        )
+
+        return jsonify({
+            "code": 0,
+            "message": "登录成功",
+            "data": {
+                "token": token,
+                "username": username,
+                "display_name": row["display_name"] or username,
+            },
+        })
+    except Exception as e:
+        logger.error(f"admin_login错误: {e}")
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@admin_bp.route("/logout", methods=["POST"])
+def admin_logout():
+    token = request.headers.get("X-Admin-Token", "")
+    if not token:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:].strip()
+    if token:
+        destroy_admin_session(token)
+    return jsonify({"code": 0, "message": "已退出登录"})
+
+
+@admin_bp.route("/check", methods=["GET"])
+def admin_check():
+    token = request.headers.get("X-Admin-Token", "")
+    if not token:
+        auth_header = request.headers.get("Authorization", "")
+        if auth_header.startswith("Bearer "):
+            token = auth_header[7:].strip()
+    if not token:
+        return jsonify({"code": 401, "message": "未登录"}), 401
+    session = validate_admin_session(token)
+    if session:
+        return jsonify({"code": 0, "message": "已登录", "data": {"username": session["username"]}})
+    return jsonify({"code": 401, "message": "登录已过期，请重新登录"}), 401
 
 
 def _serialize_row(row):

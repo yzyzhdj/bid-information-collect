@@ -6,6 +6,8 @@ from flask import request, jsonify, g
 from loguru import logger
 from bid_collector.db.mysql_helper import db_manager
 
+_admin_sessions = {}
+
 
 def generate_api_key(prefix="bid"):
     raw = f"{prefix}_{secrets.token_hex(24)}"
@@ -14,6 +16,10 @@ def generate_api_key(prefix="bid"):
 
 def hash_api_key(key):
     return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def hash_password(password):
+    return hashlib.sha256(password.encode("utf-8")).hexdigest()
 
 
 def get_api_key_from_request():
@@ -96,13 +102,61 @@ def authenticate_api_key(f):
     return decorated
 
 
+def _cleanup_sessions():
+    now = time.time()
+    expired = [k for k, v in _admin_sessions.items() if now - v["created_at"] > v["ttl"]]
+    for k in expired:
+        del _admin_sessions[k]
+
+
+def create_admin_session(username, ttl=86400):
+    _cleanup_sessions()
+    token = secrets.token_hex(32)
+    _admin_sessions[token] = {
+        "username": username,
+        "created_at": time.time(),
+        "ttl": ttl,
+    }
+    return token
+
+
+def validate_admin_session(token):
+    _cleanup_sessions()
+    session = _admin_sessions.get(token)
+    if not session:
+        return None
+    if time.time() - session["created_at"] > session["ttl"]:
+        del _admin_sessions[token]
+        return None
+    return session
+
+
+def destroy_admin_session(token):
+    _admin_sessions.pop(token, None)
+
+
 def require_admin_token(f):
     @wraps(f)
     def decorated(*args, **kwargs):
-        admin_token = request.headers.get("X-Admin-Token", "")
+        token = request.headers.get("X-Admin-Token", "")
+        if not token:
+            auth_header = request.headers.get("Authorization", "")
+            if auth_header.startswith("Bearer "):
+                token = auth_header[7:].strip()
+
+        if not token:
+            return jsonify({"code": 401, "message": "请先登录"}), 401
+
+        session = validate_admin_session(token)
+        if session:
+            g.admin_user = session["username"]
+            return f(*args, **kwargs)
+
         from bid_collector.config import ADMIN_TOKEN
-        if not admin_token or admin_token != ADMIN_TOKEN:
-            return jsonify({"code": 403, "message": "管理员权限不足"}), 403
-        return f(*args, **kwargs)
+        if token == ADMIN_TOKEN:
+            g.admin_user = "system"
+            return f(*args, **kwargs)
+
+        return jsonify({"code": 403, "message": "管理员权限不足，请重新登录"}), 403
 
     return decorated

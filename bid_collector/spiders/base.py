@@ -79,6 +79,12 @@ class BaseSpider(ABC):
         self.name = name
         self.session = requests.Session()
         self.session.headers.update(HEADERS)
+        self.stop_check = None
+
+    def _should_stop(self):
+        if self.stop_check and self.stop_check():
+            return True
+        return False
 
     @abstractmethod
     def fetch_list(self, page=1, **kwargs):
@@ -411,6 +417,10 @@ class BaseSpider(ABC):
         logger.info(f"[{self.name}] 开始采集, 最大页数: {max_pages}")
         total_saved = 0
         for page in range(1, max_pages + 1):
+            if self._should_stop():
+                logger.info(f"[{self.name}] 收到停止信号, 中断采集")
+                break
+
             logger.info(f"[{self.name}] 正在采集第 {page} 页...")
             html = self.fetch_list(page=page, **kwargs)
             if not html:
@@ -423,6 +433,10 @@ class BaseSpider(ABC):
                 break
 
             for item in items:
+                if self._should_stop():
+                    logger.info(f"[{self.name}] 收到停止信号, 中断采集")
+                    break
+
                 item_title = item.get("title", "")
                 if "国土成交" in item_title:
                     logger.info(f"[{self.name}] 跳过国土成交类型: {item_title[:30]}")
@@ -442,6 +456,8 @@ class BaseSpider(ABC):
                                 total_saved += 1
                         else:
                             for record in records:
+                                if self._should_stop():
+                                    break
                                 merged = dict(item)
                                 merged.update(record)
                                 if "title" not in record or not record["title"]:
@@ -451,6 +467,9 @@ class BaseSpider(ABC):
                     time.sleep(REQUEST_DELAY)
                 except Exception as e:
                     logger.error(f"[{self.name}] 处理失败: {item.get('title', '')[:30]}, 错误: {e}")
+
+            if self._should_stop():
+                break
 
             time.sleep(REQUEST_DELAY)
 

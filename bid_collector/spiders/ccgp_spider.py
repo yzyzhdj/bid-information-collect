@@ -325,54 +325,227 @@ class CcgpSpider(BaseSpider):
 
     def _parse_sections(self, soup, text):
         sections = []
-        section_tables = soup.select("table")
-        for table in section_tables:
+        seen_sections = set()
+
+        summary_labels = {"采购项目名称", "品目", "采购单位", "行政区域", "公告时间",
+                         "项目联系人", "项目联系电话", "采购单位地址", "采购单位联系方式",
+                         "代理机构名称", "代理机构地址", "代理机构联系方式", "获取招标文件",
+                         "开标时间", "开标地点", "招标文件售价", "评审专家",
+                         "总中标金额", "公告期限", "附件", "公告信息", "联系人及联系方式"}
+
+        for table in soup.select("table"):
             rows = table.select("tr")
-            section = {}
-            for row in rows:
-                cells = row.select("td")
-                if len(cells) >= 2:
-                    label = cells[0].get_text(strip=True)
-                    value = cells[1].get_text(strip=True)
-                    if "标段" in label and "名称" in label:
-                        section["section_name"] = value
-                    elif "包" in label and "编号" in label:
-                        section["package_number"] = value
-                    elif "估算价" in label or "合同价格" in label or "预算" in label:
-                        section["estimated_price"] = value
-                    elif "分类" in label and "名称" in label:
-                        section["section_category"] = classify_category(value)
-                    elif "招标类别" in label:
-                        section["bidding_category"] = value
-                    elif "资格条件" in label or "资质" in label:
-                        section["qualification"] = value
-                    elif "标段内容" in label or "采购需求" in label:
-                        section["section_content"] = value
-            if section:
-                sections.append(section)
+            if not rows:
+                continue
+
+            first_data_cells = rows[0].select("td")
+            if not first_data_cells:
+                continue
+
+            first_cell_text = first_data_cells[0].get_text(strip=True)
+            is_summary = first_cell_text in summary_labels or len(first_data_cells) == 1
+
+            if is_summary:
+                continue
+
+            header_texts = [c.get_text(strip=True) for c in first_data_cells]
+            is_multi_col = len(first_data_cells) >= 3
+
+            if is_multi_col:
+                col_map = {}
+                for idx, h in enumerate(header_texts):
+                    if ("标段" in h and "名称" in h) or "合同包名称" in h or ("包" in h and "名称" in h and "编" not in h):
+                        col_map["section_name"] = idx
+                    elif "包号" in h or ("包" in h and "编号" in h) or "标段编号" in h:
+                        col_map["package_number"] = idx
+                    elif "估算" in h or "预算金额" in h or "合同" in h and "价" in h:
+                        col_map["estimated_price"] = idx
+                    elif "分类" in h:
+                        col_map["section_category"] = idx
+                    elif "招标类别" in h:
+                        col_map["bidding_category"] = idx
+                    elif "招标文件" in h:
+                        col_map["bid_document"] = idx
+                    elif "资格" in h or "资质" in h:
+                        col_map["qualification"] = idx
+                    elif "标段内容" in h or "采购需求" in h:
+                        col_map["section_content"] = idx
+                    elif "供应商" in h:
+                        col_map["supplier"] = idx
+                    elif "服务名称" in h or "货物名称" in h or "合同包名称" in h:
+                        col_map["service_name"] = idx
+                    elif "包组或产品名称" in h:
+                        col_map["package_name"] = idx
+                    elif "服务范围" in h or "货物范围" in h:
+                        col_map["service_scope"] = idx
+                    elif "服务要求" in h or "货物要求" in h or h == "要求":
+                        col_map["service_requirement"] = idx
+                    elif "服务时间" in h:
+                        col_map["service_time"] = idx
+                    elif "服务标准" in h:
+                        col_map["service_standard"] = idx
+                    elif "序号" in h:
+                        col_map["seq"] = idx
+                    elif "最高限价" in h:
+                        col_map["max_price"] = idx
+                    elif "备注" in h:
+                        col_map["remark"] = idx
+
+                for row in rows[1:]:
+                    cells = row.select("td")
+                    if len(cells) < 2:
+                        continue
+
+                    all_empty = all(c.get_text(strip=True) == "" for c in cells)
+                    if all_empty:
+                        continue
+
+                    is_header_row = True
+                    for c in cells:
+                        t = c.get_text(strip=True)
+                        if t and t not in header_texts:
+                            is_header_row = False
+                            break
+                    if is_header_row and len(cells) == len(first_data_cells):
+                        continue
+
+                    section = {}
+                    for field, col_idx in col_map.items():
+                        if col_idx < len(cells):
+                            val = cells[col_idx].get_text(strip=True)
+                            if val and val != "-":
+                                if field == "section_category":
+                                    section[field] = classify_category(val)
+                                elif field == "supplier":
+                                    section.setdefault("section_content", "")
+                                    if section["section_content"]:
+                                        section["section_content"] += "; 中标人: " + val
+                                    else:
+                                        section["section_content"] = "中标人: " + val
+                                elif field == "package_name":
+                                    if not section.get("section_name"):
+                                        section["section_name"] = "第" + val + "标段"
+                                elif field == "seq":
+                                    section["section_name"] = "第" + val + "标段"
+                                elif field == "max_price":
+                                    if not section.get("estimated_price"):
+                                        section["estimated_price"] = val
+                                elif field == "remark":
+                                    section.setdefault("section_content", "")
+                                    if section["section_content"]:
+                                        section["section_content"] += "; 备注: " + val
+                                    else:
+                                        section["section_content"] = "备注: " + val
+                                elif field in ("service_name", "service_scope", "service_requirement", "service_time", "service_standard"):
+                                    if val and val not in ("详见招标文件", "详见招标文件。"):
+                                        section.setdefault("section_content", "")
+                                        label_map = {
+                                            "service_name": "服务名称",
+                                            "service_scope": "服务范围",
+                                            "service_requirement": "服务要求",
+                                            "service_time": "服务时间",
+                                            "service_standard": "服务标准",
+                                        }
+                                        section["section_content"] += label_map.get(field, "") + ": " + val + "; "
+                                else:
+                                    section[field] = val
+
+                    if section:
+                        key = section.get("section_name", "") + section.get("package_number", "") + section.get("estimated_price", "")
+                        if not key:
+                            content_snippet = (section.get("section_content", "") or "")[:30]
+                            key = content_snippet
+                        if key and key not in seen_sections:
+                            seen_sections.add(key)
+                            sections.append(section)
+                        elif not key:
+                            sections.append(section)
+            else:
+                section = {}
+                is_section_table = False
+                for row in rows:
+                    cells = row.select("td")
+                    if len(cells) >= 2:
+                        label = cells[0].get_text(strip=True)
+                        value = cells[1].get_text(strip=True)
+                        if label in summary_labels:
+                            is_section_table = False
+                            break
+                        if "标段" in label and "名称" in label:
+                            is_section_table = True
+                            section["section_name"] = value
+                        elif "包" in label and "编号" in label:
+                            is_section_table = True
+                            section["package_number"] = value
+                        elif ("估算" in label or "合同价格" in label) and "预算" not in label:
+                            is_section_table = True
+                            section["estimated_price"] = value
+                        elif "分类" in label and "名称" in label:
+                            is_section_table = True
+                            section["section_category"] = classify_category(value)
+                        elif "招标类别" in label:
+                            is_section_table = True
+                            section["bidding_category"] = value
+                        elif "资格条件" in label or "资质" in label:
+                            is_section_table = True
+                            section["qualification"] = value
+                        elif "标段内容" in label or "采购需求" in label:
+                            is_section_table = True
+                            section["section_content"] = value
+
+                if is_section_table and section:
+                    key = section.get("section_name", "") + section.get("package_number", "")
+                    if key not in seen_sections:
+                        seen_sections.add(key)
+                        sections.append(section)
 
         if not sections:
             section_matches = re.findall(r"第([一二三四五六七八九十\d]+)[标段包]", text)
             if section_matches:
-                for i, _ in enumerate(section_matches):
-                    sections.append({
-                        "section_name": f"第{section_matches[i]}标段",
-                    })
+                seen_names = set()
+                for match in section_matches:
+                    name = f"第{match}标段"
+                    if name not in seen_names:
+                        seen_names.add(name)
+                        section = {"section_name": name}
+                        winner_pattern = re.search(
+                            re.escape(name) + r"[：:]*\s*([^\s,，。；;\n（(（]+(?:公司|集团|有限|部|院|所|处|中心)[^\s,，。；;\n）)）]*)",
+                            text
+                        )
+                        if winner_pattern:
+                            section["section_content"] = f"中标人: {winner_pattern.group(1).strip()}"
+                        price_pattern = re.search(
+                            re.escape(name) + r"[：:]*.*?((?:投标报价|折扣)[（(]*[^；;\n]{3,30})",
+                            text
+                        )
+                        if price_pattern:
+                            existing = section.get("section_content", "")
+                            section["section_content"] = f"{existing}; 报价: {price_pattern.group(1).strip()}" if existing else f"报价: {price_pattern.group(1).strip()}"
+                        sections.append(section)
 
         for section in sections:
             if not section.get("section_category"):
                 raw = section.get("section_name", "") + " " + section.get("section_content", "")
                 section["section_category"] = classify_category(raw)
-            if not section.get("section_content"):
-                work = extract_work_content(text)
-                if work:
-                    section["section_content"] = work
 
         return sections
 
     def _extract_attachments(self, soup, page_url):
         attachments = []
         seen_urls = set()
+
+        for a in soup.select("a.bizDownload"):
+            att_id = a.get("id", "").strip()
+            text = a.get_text(strip=True)
+            if not att_id:
+                continue
+            href = "http://download.ccgp.gov.cn/oss/download?uuid=" + att_id
+            if href in seen_urls:
+                continue
+            file_name = text if text and len(text) < 200 else att_id
+            seen_urls.add(href)
+            attachments.append({"url": href, "name": file_name})
+
         for a in soup.select("a[href]"):
             href = a.get("href", "").strip()
             text = a.get_text(strip=True)
@@ -412,6 +585,9 @@ class CcgpSpider(BaseSpider):
         total_saved = 0
         categories = kwargs.get("categories", list(self.LIST_URLS.keys()))
         for category in categories:
+            if self._should_stop():
+                logger.info(f"[{self.name}] 收到停止信号, 跳过分类 {category}")
+                break
             self._current_category = category
             kwargs["category"] = category
             logger.info(f"[{self.name}] 采集分类: {category}")

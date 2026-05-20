@@ -1,0 +1,26 @@
+name: bid_collector
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: bid_collector_mysql
+    restart: unless-stopped
+    ports:
+      - "3306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: xiujun
+      MYSQL_DATABASE: bid_data
+      MYSQL_CHARSET: utf8mb4
+      MYSQL_COLLATION: utf8mb4_unicode_ci
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./mysql-init:/docker-entrypoint-initdb.d
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+      - --lower_case_table_names=1
+
+volumes:
+  mysql_data:
+    driver: local

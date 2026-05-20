@@ -21,6 +21,7 @@ class SpiderTaskManager:
             return
         self._initialized = True
         self._tasks = {}
+        self._stop_events = {}
         self._scheduler_thread = None
         self._scheduler_running = False
         self._scheduler_interval = 4
@@ -58,6 +59,7 @@ class SpiderTaskManager:
                 "error": None,
                 "thread": None,
             }
+            self._stop_events[cfg["name"]] = threading.Event()
 
     def get_all_tasks(self):
         result = []
@@ -99,6 +101,8 @@ class SpiderTaskManager:
         if task["status"] == "running":
             return False, f"采集器 {task['label']} 正在运行中"
 
+        self._stop_events[name].clear()
+
         task["status"] = "running"
         task["progress"] = "初始化中..."
         task["started_at"] = datetime.now()
@@ -126,15 +130,19 @@ class SpiderTaskManager:
 
     def stop_task(self, name):
         task = self._tasks.get(name)
-        if not task:
+        if not name:
             return False, f"未知采集器: {name}"
 
         if task["status"] != "running":
             return False, f"采集器 {task['label']} 未在运行"
 
+        self._stop_events[name].set()
         task["status"] = "stopping"
         task["progress"] = "正在停止..."
         return True, f"正在停止采集器 {task['label']}"
+
+    def should_stop(self, name):
+        return self._stop_events.get(name, threading.Event()).is_set()
 
     def get_scheduler_status(self):
         return {
@@ -204,11 +212,14 @@ class SpiderTaskManager:
                 return
 
             spider = spider_cls()
+            spider.stop_check = lambda: self.should_stop(name)
 
             original_save = spider.save_bid
             collected = [0]
 
             def counting_save(bid_data):
+                if self.should_stop(name):
+                    return False
                 result = original_save(bid_data)
                 if result:
                     collected[0] += 1
@@ -220,14 +231,9 @@ class SpiderTaskManager:
 
             task["progress"] = f"开始采集 (最多 {max_pages} 页)"
 
-            if task["status"] == "stopping":
-                task["status"] = "idle"
-                task["progress"] = None
-                return
-
             count = spider.run(max_pages=max_pages)
 
-            if task["status"] == "stopping":
+            if self.should_stop(name):
                 task["status"] = "stopped"
                 task["progress"] = f"已停止 (采集 {count} 条)"
             else:

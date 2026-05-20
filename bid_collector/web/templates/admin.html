@@ -133,9 +133,44 @@
             .main-content { margin-left: 0; }
             .stats-grid { grid-template-columns: repeat(2, 1fr); }
         }
+
+        .login-overlay { display: flex; position: fixed; inset: 0; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); z-index: 9999; align-items: center; justify-content: center; }
+        .login-overlay.hidden { display: none; }
+        .login-card { background: white; border-radius: 16px; padding: 40px; width: 400px; max-width: 90vw; box-shadow: 0 20px 60px rgba(0,0,0,0.2); }
+        .login-card h1 { font-size: 22px; font-weight: 700; color: var(--gray-900); margin-bottom: 4px; }
+        .login-card p { font-size: 13px; color: var(--gray-500); margin-bottom: 28px; }
+        .login-card .form-group { margin-bottom: 18px; }
+        .login-card .form-group label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; color: var(--gray-700); }
+        .login-card .form-group input { width: 100%; padding: 12px 14px; border: 1px solid var(--gray-300); border-radius: 8px; font-size: 14px; outline: none; transition: border-color 0.15s; }
+        .login-card .form-group input:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(79,70,229,0.1); }
+        .login-card .btn-login { width: 100%; padding: 12px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; border: none; border-radius: 8px; font-size: 15px; font-weight: 600; cursor: pointer; transition: opacity 0.15s; }
+        .login-card .btn-login:hover { opacity: 0.9; }
+        .login-card .btn-login:disabled { opacity: 0.5; cursor: not-allowed; }
+        .login-error { color: var(--danger); font-size: 13px; margin-top: 10px; display: none; }
+        .login-error.show { display: block; }
+        .user-info { display: flex; align-items: center; gap: 10px; }
+        .user-avatar { width: 32px; height: 32px; border-radius: 50%; background: var(--primary); color: white; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600; }
+        .user-name { font-size: 13px; color: var(--gray-700); }
     </style>
 </head>
 <body>
+<div class="login-overlay" id="loginOverlay">
+    <div class="login-card">
+        <h1>🏗️ 招标信息采集系统</h1>
+        <p>管理后台 · 请登录后操作</p>
+        <div class="form-group">
+            <label>用户名</label>
+            <input type="text" id="loginUsername" placeholder="请输入用户名" autocomplete="username">
+        </div>
+        <div class="form-group">
+            <label>密码</label>
+            <input type="password" id="loginPassword" placeholder="请输入密码" autocomplete="current-password">
+        </div>
+        <button class="btn-login" id="loginBtn" onclick="doLogin()">登 录</button>
+        <div class="login-error" id="loginError"></div>
+    </div>
+</div>
+
 <div class="app-layout">
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-header">
@@ -152,8 +187,12 @@
         <div class="top-bar">
             <h1 id="pageTitle">数据总览</h1>
             <div class="top-right">
-                <span class="status-badge online" id="connectionStatus">● 已连接</span>
+                <div class="user-info" id="userInfo">
+                    <div class="user-avatar" id="userAvatar">A</div>
+                    <span class="user-name" id="userName">admin</span>
+                </div>
                 <button class="btn btn-sm btn-outline" onclick="refreshCurrentPage()">🔄 刷新</button>
+                <button class="btn btn-sm btn-outline" style="color:#ef4444;border-color:#fecaca;" onclick="doLogout()">退出</button>
             </div>
         </div>
 
@@ -275,22 +314,130 @@
 
 <script>
 const API_BASE = '/api';
-const ADMIN_TOKEN = 'bid_admin_2026_secure_token';
+let adminToken = localStorage.getItem('admin_token') || '';
+let adminUser = localStorage.getItem('admin_user') || '';
 
 function adminHeaders() {
-    return { 'X-Admin-Token': ADMIN_TOKEN, 'Content-Type': 'application/json' };
+    return { 'X-Admin-Token': adminToken, 'Content-Type': 'application/json' };
 }
 
 async function apiGet(path) {
     const res = await fetch(API_BASE + path, { headers: adminHeaders() });
-    return res.json();
+    const data = await res.json();
+    if (data.code === 401 || data.code === 403) {
+        showLogin();
+        return data;
+    }
+    return data;
 }
 
 async function apiPost(path, body = null) {
     const opts = { method: 'POST', headers: adminHeaders() };
     if (body) opts.body = JSON.stringify(body);
     const res = await fetch(API_BASE + path, opts);
+    const data = await res.json();
+    if (data.code === 401 || data.code === 403) {
+        showLogin();
+        return data;
+    }
+    return data;
+}
+
+async function apiDelete(path) {
+    const res = await fetch(API_BASE + path, { method: 'DELETE', headers: adminHeaders() });
     return res.json();
+}
+
+function showLogin() {
+    adminToken = '';
+    adminUser = '';
+    localStorage.removeItem('admin_token');
+    localStorage.removeItem('admin_user');
+    document.getElementById('loginOverlay').classList.remove('hidden');
+}
+
+function hideLogin() {
+    document.getElementById('loginOverlay').classList.add('hidden');
+}
+
+async function doLogin() {
+    const username = document.getElementById('loginUsername').value.trim();
+    const password = document.getElementById('loginPassword').value.trim();
+    const errorEl = document.getElementById('loginError');
+    const btn = document.getElementById('loginBtn');
+
+    if (!username || !password) {
+        errorEl.textContent = '请输入用户名和密码';
+        errorEl.classList.add('show');
+        return;
+    }
+
+    btn.disabled = true;
+    btn.textContent = '登录中...';
+    errorEl.classList.remove('show');
+
+    try {
+        const res = await fetch(API_BASE + '/admin/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, password }),
+        });
+        const data = await res.json();
+
+        if (data.code === 0) {
+            adminToken = data.data.token;
+            adminUser = data.data.display_name || data.data.username;
+            localStorage.setItem('admin_token', adminToken);
+            localStorage.setItem('admin_user', adminUser);
+            document.getElementById('userName').textContent = adminUser;
+            document.getElementById('userAvatar').textContent = adminUser.charAt(0).toUpperCase();
+            hideLogin();
+            switchPage('dashboard');
+        } else {
+            errorEl.textContent = data.message || '登录失败';
+            errorEl.classList.add('show');
+        }
+    } catch (e) {
+        errorEl.textContent = '网络错误，请重试';
+        errorEl.classList.add('show');
+    } finally {
+        btn.disabled = false;
+        btn.textContent = '登 录';
+    }
+}
+
+async function doLogout() {
+    try {
+        await fetch(API_BASE + '/admin/logout', {
+            method: 'POST',
+            headers: adminHeaders(),
+        });
+    } catch (e) {}
+    showLogin();
+}
+
+async function checkLogin() {
+    if (!adminToken) {
+        showLogin();
+        return false;
+    }
+    try {
+        const res = await fetch(API_BASE + '/admin/check', { headers: adminHeaders() });
+        const data = await res.json();
+        if (data.code === 0) {
+            adminUser = data.data.username;
+            document.getElementById('userName').textContent = adminUser;
+            document.getElementById('userAvatar').textContent = adminUser.charAt(0).toUpperCase();
+            hideLogin();
+            return true;
+        } else {
+            showLogin();
+            return false;
+        }
+    } catch (e) {
+        showLogin();
+        return false;
+    }
 }
 
 let currentPage = 'dashboard';
@@ -548,8 +695,7 @@ async function refreshKey(id) {
 
 async function disableKey(id) {
     if (!confirm('确定要禁用此 API Key？')) return;
-    const res = await fetch(API_BASE + `/admin/keys/${id}`, { method: 'DELETE', headers: adminHeaders() });
-    const json = await res.json();
+    const json = await apiDelete(`/admin/keys/${id}`);
     if (json.code === 0) { loadApiKeys(); alert(json.message); } else { alert(json.message); }
 }
 
@@ -578,7 +724,15 @@ function closeModal(id) { document.getElementById(id).classList.remove('show'); 
 document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('.modal-overlay.show').forEach(m => m.classList.remove('show')); });
 
 // Init
-document.addEventListener('DOMContentLoaded', () => { loadDashboard(); });
+document.addEventListener('DOMContentLoaded', async () => {
+    document.getElementById('loginPassword').addEventListener('keydown', e => {
+        if (e.key === 'Enter') doLogin();
+    });
+    const loggedIn = await checkLogin();
+    if (loggedIn) {
+        loadDashboard();
+    }
+});
 </script>
 </body>
 </html>

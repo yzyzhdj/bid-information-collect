@@ -1002,6 +1002,9 @@ class GgzySpider(BaseSpider):
         categories = kwargs.get("categories", DEFAULT_CATEGORIES)
         total_saved = 0
         for cat in categories:
+            if self._should_stop():
+                logger.info(f"[{self.name}] 收到停止信号, 跳过分类 {cat['label']}")
+                break
             kwargs["deal_classify"] = cat["deal_classify"]
             kwargs["deal_stage"] = cat["deal_stage"]
             logger.info(f"[{self.name}] 采集分类: {cat['label']}")

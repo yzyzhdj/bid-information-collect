@@ -242,6 +242,25 @@ def init_database():
             conn.commit()
             logger.info("数据表 api_keys, api_request_logs 已就绪")
 
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS `admin_users` (
+                    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                    `username` VARCHAR(50) NOT NULL COMMENT '用户名',
+                    `password_hash` VARCHAR(64) NOT NULL COMMENT '密码哈希',
+                    `display_name` VARCHAR(100) DEFAULT NULL COMMENT '显示名称',
+                    `is_active` TINYINT NOT NULL DEFAULT 1 COMMENT '是否启用',
+                    `last_login_at` DATETIME DEFAULT NULL COMMENT '最后登录时间',
+                    `last_login_ip` VARCHAR(45) DEFAULT NULL COMMENT '最后登录IP',
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+                    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+                    PRIMARY KEY (`id`),
+                    UNIQUE KEY `uk_username` (`username`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                COMMENT='管理员用户表'
+            """)
+            conn.commit()
+            logger.info("数据表 admin_users 已就绪")
+
             cursor.execute("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'bid_info' AND COLUMN_NAME = 'correction_content'", (MYSQL_DATABASE,))
             if cursor.fetchone():
                 cursor.execute("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'bid_info' AND COLUMN_NAME = 'open_bid_record'", (MYSQL_DATABASE,))
