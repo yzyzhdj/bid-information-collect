@@ -1,0 +1,127 @@
+import sys
+import argparse
+from loguru import logger
+from bid_collector.config import LOG_FILE, SCHEDULE_INTERVAL_HOURS
+from bid_collector.db.mysql_helper import init_database, db_manager
+from bid_collector.spiders.ccgp_spider import CcgpSpider
+from bid_collector.spiders.ceb_spider import CebSpider
+from bid_collector.spiders.ggzy_spider import GgzySpider
+
+
+def setup_logging():
+    logger.remove()
+    logger.add(
+        sys.stderr,
+        format="<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan>:<cyan>{function}</cyan>:<cyan>{line}</cyan> - <level>{message}</level>",
+        level="INFO",
+    )
+    logger.add(
+        LOG_FILE,
+        format="{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} - {message}",
+        level="DEBUG",
+        rotation="10 MB",
+        retention="30 days",
+        encoding="utf-8",
+    )
+
+
+SPIDERS = {
+    "ccgp": CcgpSpider,
+    "ceb": CebSpider,
+    "ggzy": GgzySpider,
+}
+
+
+def run_spider(spider_name, max_pages=5, **kwargs):
+    if spider_name not in SPIDERS:
+        logger.error(f"未知采集器: {spider_name}, 可选: {list(SPIDERS.keys())}")
+        return 0
+
+    spider = SPIDERS[spider_name]()
+    try:
+        return spider.run(max_pages=max_pages, **kwargs)
+    except Exception as e:
+        logger.error(f"采集器 {spider_name} 运行异常: {e}")
+        return 0
+
+
+def run_all(max_pages=5):
+    total = 0
+    for name in SPIDERS:
+        logger.info(f"{'=' * 50}")
+        logger.info(f"开始运行采集器: {name}")
+        count = run_spider(name, max_pages=max_pages)
+        total += count
+        logger.info(f"采集器 {name} 完成, 采集 {count} 条")
+    logger.info(f"所有采集器运行完成, 共采集 {total} 条")
+    return total
+
+
+def run_scheduled():
+    from apscheduler.schedulers.blocking import BlockingScheduler
+
+    scheduler = BlockingScheduler()
+    scheduler.add_job(
+        run_all,
+        "interval",
+        hours=SCHEDULE_INTERVAL_HOURS,
+        id="bid_collect_job",
+        name="招标信息定时采集",
+    )
+    logger.info(f"定时任务已启动, 每 {SCHEDULE_INTERVAL_HOURS} 小时执行一次")
+    try:
+        run_all(max_pages=3)
+        scheduler.start()
+    except (KeyboardInterrupt, SystemExit):
+        logger.info("定时任务已停止")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="招标信息采集系统")
+    parser.add_argument(
+        "--spider",
+        type=str,
+        default=None,
+        choices=list(SPIDERS.keys()),
+        help="指定采集器 (ccgp/ceb/ggzy), 不指定则运行全部",
+    )
+    parser.add_argument(
+        "--pages",
+        type=int,
+        default=5,
+        help="每个采集器采集的最大页数 (默认5)",
+    )
+    parser.add_argument(
+        "--schedule",
+        action="store_true",
+        help="启用定时采集模式",
+    )
+    parser.add_argument(
+        "--init-db",
+        action="store_true",
+        help="仅初始化数据库",
+    )
+    args = parser.parse_args()
+
+    setup_logging()
+    logger.info("招标信息采集系统启动")
+
+    init_database()
+
+    if args.init_db:
+        logger.info("数据库初始化完成")
+        return
+
+    if args.schedule:
+        run_scheduled()
+    elif args.spider:
+        run_spider(args.spider, max_pages=args.pages)
+    else:
+        run_all(max_pages=args.pages)
+
+    db_manager.close()
+    logger.info("招标信息采集系统结束")
+
+
+if __name__ == "__main__":
+    main()

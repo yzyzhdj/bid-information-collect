@@ -1,0 +1,47 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+
+# Virtual environment
+venv/
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+logs/
+
+# Database
+*.db
+*.sqlite
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Attachments (downloaded files)
+bid_collector/attachments/
+
+# Test files
+test_*.py
+check_*.py
+analyze_*.py
+
+# Node modules
+node_modules/
+
+# Dist/build
+dist/
+build/
+*.egg-info/

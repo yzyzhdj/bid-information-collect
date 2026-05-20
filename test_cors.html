@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>招标信息 API 跨域测试</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); min-height: 100vh; padding: 20px; }
+        .container { max-width: 1200px; margin: 0 auto; }
+        .header { background: white; border-radius: 12px; padding: 24px; margin-bottom: 20px; box-shadow: 0 4px 20px rgba(0,0,0,0.1); }
+        .header h1 { color: #333; font-size: 24px; margin-bottom: 8px; }
+        .header p { color: #666; font-size: 14px; }
+        .api-key-section { background: #f8f9fa; border-radius: 8px; padding: 16px; margin-bottom: 12px; }
+        .api-key-section input { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 6px; font-family: monospace; font-size: 14px; }
+        .api-key-section button { margin-top: 10px; padding: 8px 20px; background: #007bff; color: white; border: none; border-radius: 6px; cursor: pointer; }
+        .api-key-section button:hover { background: #0056b3; }
+        .tabs { display: flex; gap: 8px; margin-bottom: 20px; }
+        .tab { padding: 10px 20px; background: white; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; box-shadow: 0 2px 10px rgba(0,0,0,0.05); }
+        .tab.active { background: #667eea; color: white; }
+        .tab:hover:not(.active) { background: #f0f0f0; }
+        .panel { background: white; border-radius: 12px; padding: 24px; box-shadow: 0 4px 20px rgba(0,0,0,0.1); display: none; }
+        .panel.active { display: block; }
+        .params { margin-bottom: 20px; padding: 16px; background: #f8f9fa; border-radius: 8px; }
+        .params label { display: block; margin-bottom: 8px; font-weight: 500; }
+        .params input, .params select { padding: 8px; border: 1px solid #ddd; border-radius: 6px; margin-right: 10px; margin-bottom: 10px; }
+        .btn { padding: 10px 30px; background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; border: none; border-radius: 8px; cursor: pointer; font-size: 14px; }
+        .btn:hover { opacity: 0.9; }
+        .btn:active { transform: scale(0.98); }
+        .result { margin-top: 20px; }
+        .result-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+        .status { padding: 4px 12px; border-radius: 20px; font-size: 12px; }
+        .status.success { background: #d4edda; color: #155724; }
+        .status.error { background: #f8d7da; color: #721c24; }
+        .status.loading { background: #fff3cd; color: #856404; }
+        .result pre { background: #1e1e1e; color: #d4d4d4; padding: 16px; border-radius: 8px; overflow-x: auto; font-size: 13px; line-height: 1.5; max-height: 500px; overflow-y: auto; }
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; margin-bottom: 20px; }
+        .stat-card { background: linear-gradient(135deg, #667eea 0%, #764ba2 100%); color: white; padding: 20px; border-radius: 10px; text-align: center; }
+        .stat-card .number { font-size: 32px; font-weight: bold; }
+        .stat-card .label { font-size: 12px; opacity: 0.9; margin-top: 4px; }
+        .items-list { max-height: 400px; overflow-y: auto; }
+        .item { padding: 12px; border-bottom: 1px solid #eee; }
+        .item:last-child { border-bottom: none; }
+        .item-title { font-weight: 500; color: #333; margin-bottom: 4px; }
+        .item-meta { font-size: 12px; color: #666; }
+        .filters-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+        .filter-group { background: #f8f9fa; padding: 16px; border-radius: 8px; }
+        .filter-group h4 { margin-bottom: 10px; color: #333; font-size: 14px; }
+        .filter-group ul { list-style: none; }
+        .filter-group li { padding: 4px 0; font-size: 13px; color: #666; }
+        .rate-info { display: inline-block; padding: 4px 12px; background: #e7f3ff; color: #0c63e4; border-radius: 20px; font-size: 12px; margin-top: 10px; }
+        .error-message { color: #dc3545; font-size: 14px; padding: 12px; background: #f8d7da; border-radius: 6px; margin-top: 10px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🔌 招标信息 API 跨域测试</h1>
+            <p>验证前端页面能否正常调用后端 API 接口（跨域测试）</p>
+            
+            <div class="api-key-section">
+                <label>API Key（已预填测试密钥）:</label>
+                <input type="text" id="apiKey" value="bid_demo_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6" readonly>
+                <button onclick="copyApiKey()">复制 API Key</button>
+                <div class="rate-info" id="rateInfo"></div>
+            </div>
+        </div>
+
+        <div class="tabs">
+            <button class="tab active" onclick="showPanel('stats')">📊 数据统计</button>
+            <button class="tab" onclick="showPanel('bids')">📋 招标列表</button>
+            <button class="tab" onclick="showPanel('detail')">🔍 招标详情</button>
+            <button class="tab" onclick="showPanel('search')">🔎 关键词搜索</button>
+            <button class="tab" onclick="showPanel('filters')">⚙️ 筛选选项</button>
+        </div>
+
+        <!-- 数据统计面板 -->
+        <div class="panel active" id="stats">
+            <button class="btn" onclick="fetchStats()">获取统计数据</button>
+            <div class="result" id="statsResult"></div>
+        </div>
+
+        <!-- 招标列表面板 -->
+        <div class="panel" id="bids">
+            <div class="params">
+                <label>筛选参数:</label>
+                <input type="number" id="bidsPage" placeholder="页码" value="1" min="1" style="width: 80px;">
+                <input type="number" id="bidsPageSize" placeholder="每页条数" value="5" min="1" max="100" style="width: 100px;">
+                <select id="bidsBidType">
+                    <option value="">全部类型</option>
+                    <option value="交易公告">交易公告</option>
+                    <option value="交易结果">交易结果</option>
+                </select>
+                <select id="bidsMethod">
+                    <option value="">全部方式</option>
+                    <option value="公开招标">公开招标</option>
+                    <option value="竞争性磋商">竞争性磋商</option>
+                    <option value="竞争性谈判">竞争性谈判</option>
+                </select>
+            </div>
+            <button class="btn" onclick="fetchBids()">获取招标列表</button>
+            <div class="result" id="bidsResult"></div>
+        </div>
+
+        <!-- 招标详情面板 -->
+        <div class="panel" id="detail">
+            <div class="params">
+                <label>招标ID:</label>
+                <input type="number" id="detailId" placeholder="输入招标ID" value="390" style="width: 150px;">
+            </div>
+            <button class="btn" onclick="fetchDetail()">获取详情</button>
+            <div class="result" id="detailResult"></div>
+        </div>
+
+        <!-- 搜索面板 -->
+        <div class="panel" id="search">
+            <div class="params">
+                <label>搜索关键词:</label>
+                <input type="text" id="searchKeyword" placeholder="输入关键词搜索" value="医院" style="width: 250px;">
+                <input type="number" id="searchPageSize" placeholder="每页条数" value="5" min="1" max="50" style="width: 100px;">
+            </div>
+            <button class="btn" onclick="fetchSearch()">搜索</button>
+            <div class="result" id="searchResult"></div>
+        </div>
+
+        <!-- 筛选选项面板 -->
+        <div class="panel" id="filters">
+            <button class="btn" onclick="fetchFilters()">获取筛选选项</button>
+            <div class="result" id="filtersResult"></div>
+        </div>
+    </div>
+
+    <script>
+        const API_BASE = 'http://localhost:5000/api/v1';
+        
+        function getApiKey() {
+            return document.getElementById('apiKey').value;
+        }
+
+        function copyApiKey() {
+            const input = document.getElementById('apiKey');
+            input.select();
+            document.execCommand('copy');
+            alert('API Key 已复制到剪贴板');
+        }
+
+        function showPanel(panelId) {
+            document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+            document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+            document.querySelector(`[onclick="showPanel('${panelId}')"]`).classList.add('active');
+            document.getElementById(panelId).classList.add('active');
+        }
+
+        async function fetchApi(url, method = 'GET', data = null) {
+            const headers = {
+                'Authorization': `Bearer ${getApiKey()}`,
+                'Content-Type': 'application/json'
+            };
+
+            const options = {
+                method,
+                headers,
+                credentials: 'include'
+            };
+
+            if (data) {
+                options.body = JSON.stringify(data);
+            }
+
+            const resultDiv = document.getElementById(url.split('/').pop() + 'Result') || document.getElementById('statsResult');
+            
+            try {
+                resultDiv.innerHTML = '<div class="result-header"><span class="status loading">加载中...</span></div>';
+                
+                const response = await fetch(API_BASE + url, options);
+                const json = await response.json();
+                
+                if (json.code === 0) {
+                    updateRateInfo(response.headers);
+                    return { success: true, data: json.data, headers: response.headers };
+                } else {
+                    return { success: false, message: json.message };
+                }
+            } catch (error) {
+                return { success: false, message: '网络错误: ' + error.message };
+            }
+        }
+
+        function updateRateInfo(headers) {
+            const limit = headers.get('X-RateLimit-Limit');
+            const remaining = headers.get('X-RateLimit-Remaining');
+            if (limit && remaining) {
+                document.getElementById('rateInfo').textContent = 
+                    `频率限制: ${remaining}/${limit} 次/小时`;
+            }
+        }
+
+        function renderResult(resultDiv, success, data, message) {
+            if (success) {
+                resultDiv.innerHTML = `
+                    <div class="result-header">
+                        <span class="status success">✓ 请求成功</span>
+                    </div>
+                    <pre>${JSON.stringify(data, null, 2)}</pre>
+                `;
+            } else {
+                resultDiv.innerHTML = `
+                    <div class="result-header">
+                        <span class="status error">✗ 请求失败</span>
+                    </div>
+                    <div class="error-message">${message}</div>
+                `;
+            }
+        }
+
+        async function fetchStats() {
+            const result = await fetchApi('/stats');
+            const resultDiv = document.getElementById('statsResult');
+            
+            if (result.success) {
+                const d = result.data;
+                resultDiv.innerHTML = `
+                    <div class="stats-grid">
+                        <div class="stat-card"><div class="number">${d.total}</div><div class="label">招标信息总数</div></div>
+                        <div class="stat-card"><div class="number">${d.today}</div><div class="label">今日新增</div></div>
+                        <div class="stat-card"><div class="number">${d.by_type?.length || 0}</div><div class="label">公告类型数</div></div>
+                        <div class="stat-card"><div class="number">${d.by_source?.length || 0}</div><div class="label">数据来源数</div></div>
+                    </div>
+                    <div class="result-header"><span class="status success">✓ 请求成功</span></div>
+                    <pre>${JSON.stringify(d, null, 2)}</pre>
+                `;
+            } else {
+                renderResult(resultDiv, false, null, result.message);
+            }
+        }
+
+        async function fetchBids() {
+            const page = document.getElementById('bidsPage').value;
+            const pageSize = document.getElementById('bidsPageSize').value;
+            const bidType = document.getElementById('bidsBidType').value;
+            const method = document.getElementById('bidsMethod').value;
+            
+            let url = `/bids?page=${page}&page_size=${pageSize}`;
+            if (bidType) url += `&bid_type=${encodeURIComponent(bidType)}`;
+            if (method) url += `&bidding_method=${encodeURIComponent(method)}`;
+            
+            const result = await fetchApi(url);
+            const resultDiv = document.getElementById('bidsResult');
+            
+            if (result.success) {
+                const d = result.data;
+                let itemsHtml = '';
+                d.items.forEach(item => {
+                    itemsHtml += `
+                        <div class="item">
+                            <div class="item-title">${item.title}</div>
+                            <div class="item-meta">
+                                <span>类型: ${item.bid_type || '-'}</span> |
+                                <span>方式: ${item.bidding_method || '-'}</span> |
+                                <span>预算: ${item.budget || '-'}</span> |
+                                <span>发布: ${item.publish_date?.split('T')[0] || '-'}</span>
+                            </div>
+                        </div>
+                    `;
+                });
+                
+                resultDiv.innerHTML = `
+                    <div style="margin-bottom: 10px;">
+                        共 ${d.pagination.total} 条记录 | 当前第 ${d.pagination.page}/${d.pagination.total_pages} 页
+                    </div>
+                    <div class="items-list">${itemsHtml}</div>
+                    <div class="result-header"><span class="status success">✓ 请求成功</span></div>
+                    <pre>${JSON.stringify(d, null, 2)}</pre>
+                `;
+            } else {
+                renderResult(resultDiv, false, null, result.message);
+            }
+        }
+
+        async function fetchDetail() {
+            const id = document.getElementById('detailId').value;
+            const result = await fetchApi(`/bids/${id}`);
+            const resultDiv = document.getElementById('detailResult');
+            renderResult(resultDiv, result.success, result.data, result.message);
+        }
+
+        async function fetchSearch() {
+            const keyword = document.getElementById('searchKeyword').value;
+            const pageSize = document.getElementById('searchPageSize').value;
+            
+            if (!keyword.trim()) {
+                alert('请输入搜索关键词');
+                return;
+            }
+            
+            const result = await fetchApi(`/bids/search?keyword=${encodeURIComponent(keyword)}&page_size=${pageSize}`);
+            const resultDiv = document.getElementById('searchResult');
+            
+            if (result.success) {
+                const d = result.data;
+                let itemsHtml = '';
+                d.items.forEach(item => {
+                    itemsHtml += `
+                        <div class="item">
+                            <div class="item-title">${item.title}</div>
+                            <div class="item-meta">
+                                <span>采购单位: ${item.buyer || '-'}</span> |
+                                <span>预算: ${item.budget || '-'}</span>
+                            </div>
+                        </div>
+                    `;
+                });
+                
+                resultDiv.innerHTML = `
+                    <div style="margin-bottom: 10px;">
+                        搜索关键词: "${d.keyword}" | 找到 ${d.pagination.total} 条结果
+                    </div>
+                    <div class="items-list">${itemsHtml}</div>
+                    <div class="result-header"><span class="status success">✓ 请求成功</span></div>
+                    <pre>${JSON.stringify(d, null, 2)}</pre>
+                `;
+            } else {
+                renderResult(resultDiv, false, null, result.message);
+            }
+        }
+
+        async function fetchFilters() {
+            const result = await fetchApi('/filters');
+            const resultDiv = document.getElementById('filtersResult');
+            
+            if (result.success) {
+                const d = result.data;
+                resultDiv.innerHTML = `
+                    <div class="filters-list">
+                        <div class="filter-group">
+                            <h4>📦 数据来源</h4>
+                            <ul>${d.sources.map(s => `<li>${s}</li>`).join('')}</ul>
+                        </div>
+                        <div class="filter-group">
+                            <h4>📋 公告类型</h4>
+                            <ul>${d.bid_types.map(t => `<li>${t}</li>`).join('')}</ul>
+                        </div>
+                        <div class="filter-group">
+                            <h4>🔧 招标方式</h4>
+                            <ul>${d.bidding_methods.map(m => `<li>${m}</li>`).join('')}</ul>
+                        </div>
+                        <div class="filter-group">
+                            <h4>📍 省份</h4>
+                            <ul>${d.provinces.length ? d.provinces.map(p => `<li>${p}</li>`).join('') : '<li>暂无数据</li>'}</ul>
+                        </div>
+                    </div>
+                    <div class="result-header"><span class="status success">✓ 请求成功</span></div>
+                    <pre>${JSON.stringify(d, null, 2)}</pre>
+                `;
+            } else {
+                renderResult(resultDiv, false, null, result.message);
+            }
+        }
+
+        document.addEventListener('DOMContentLoaded', () => {
+            fetchStats();
+        });
+    </script>
+</body>
+</html>

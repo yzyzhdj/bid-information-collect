@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>招标信息采集系统</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; background: #f0f2f5; color: #333; }
+        .header { background: linear-gradient(135deg, #1a73e8, #0d47a1); color: #fff; padding: 20px 0; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+        .header-inner { max-width: 1400px; margin: 0 auto; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; }
+        .header h1 { font-size: 24px; font-weight: 600; }
+        .header .subtitle { font-size: 14px; opacity: .85; margin-top: 4px; }
+        .stats-bar { max-width: 1400px; margin: 20px auto; padding: 0 24px; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
+        .stat-card { background: #fff; border-radius: 8px; padding: 20px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+        .stat-card .label { font-size: 13px; color: #888; margin-bottom: 8px; }
+        .stat-card .value { font-size: 28px; font-weight: 700; color: #1a73e8; }
+        .stat-card .value.green { color: #34a853; }
+        .stat-card .value.orange { color: #fbbc04; }
+        .container { max-width: 1400px; margin: 0 auto; padding: 0 24px 40px; }
+        .filter-bar { background: #fff; border-radius: 8px; padding: 20px; margin-bottom: 16px; box-shadow: 0 1px 4px rgba(0,0,0,.08); display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+        .filter-group { display: flex; flex-direction: column; }
+        .filter-group label { font-size: 12px; color: #888; margin-bottom: 4px; }
+        .filter-group input, .filter-group select { height: 36px; padding: 0 12px; border: 1px solid #d9d9d9; border-radius: 6px; font-size: 14px; outline: none; transition: border-color .2s; }
+        .filter-group input:focus, .filter-group select:focus { border-color: #1a73e8; }
+        .filter-group input { width: 240px; }
+        .filter-group select { width: 160px; }
+        .btn { height: 36px; padding: 0 20px; border: none; border-radius: 6px; font-size: 14px; cursor: pointer; transition: all .2s; }
+        .btn-primary { background: #1a73e8; color: #fff; }
+        .btn-primary:hover { background: #1557b0; }
+        .btn-reset { background: #f5f5f5; color: #666; border: 1px solid #d9d9d9; }
+        .btn-reset:hover { border-color: #1a73e8; color: #1a73e8; }
+        .bid-list { display: flex; flex-direction: column; gap: 12px; }
+        .bid-card { background: #fff; border-radius: 8px; padding: 20px 24px; box-shadow: 0 1px 4px rgba(0,0,0,.08); cursor: pointer; transition: all .2s; border-left: 4px solid transparent; }
+        .bid-card:hover { box-shadow: 0 4px 12px rgba(0,0,0,.12); border-left-color: #1a73e8; transform: translateY(-1px); }
+        .bid-card .bid-title { font-size: 16px; font-weight: 600; color: #1a1a1a; margin-bottom: 10px; line-height: 1.5; }
+        .bid-card .bid-title:hover { color: #1a73e8; }
+        .bid-card .bid-meta { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: #888; }
+        .bid-card .bid-meta span { display: inline-flex; align-items: center; gap: 4px; }
+        .tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 500; }
+        .tag-zb { background: #e8f0fe; color: #1a73e8; }
+        .tag-zbgs { background: #e6f4ea; color: #34a853; }
+        .tag-other { background: #fef7e0; color: #ea8600; }
+        .tag-source { background: #f3e8fd; color: #7c3aed; }
+        .tag-method { background: #fce4ec; color: #c62828; }
+        .pagination { display: flex; justify-content: center; align-items: center; gap: 8px; margin-top: 24px; }
+        .pagination button { min-width: 36px; height: 36px; border: 1px solid #d9d9d9; border-radius: 6px; background: #fff; cursor: pointer; font-size: 14px; transition: all .2s; }
+        .pagination button:hover:not(:disabled) { border-color: #1a73e8; color: #1a73e8; }
+        .pagination button.active { background: #1a73e8; color: #fff; border-color: #1a73e8; }
+        .pagination button:disabled { opacity: .4; cursor: not-allowed; }
+        .pagination .page-info { font-size: 13px; color: #888; margin: 0 8px; }
+        .modal-overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,.5); z-index: 1000; justify-content: center; align-items: flex-start; padding: 40px 20px; overflow-y: auto; }
+        .modal-overlay.active { display: flex; }
+        .modal { background: #fff; border-radius: 12px; width: 100%; max-width: 1000px; padding: 32px; position: relative; animation: slideDown .3s; }
+        @keyframes slideDown { from { opacity: 0; transform: translateY(-20px); } to { opacity: 1; transform: translateY(0); } }
+        .modal-close { position: absolute; top: 16px; right: 16px; width: 32px; height: 32px; border: none; background: #f5f5f5; border-radius: 50%; cursor: pointer; font-size: 18px; display: flex; align-items: center; justify-content: center; }
+        .modal-close:hover { background: #e0e0e0; }
+        .modal h2 { font-size: 20px; font-weight: 600; margin-bottom: 20px; line-height: 1.5; padding-right: 40px; }
+        .detail-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 20px; }
+        .detail-item { padding: 10px 14px; background: #f8f9fa; border-radius: 8px; }
+        .detail-item .dl { font-size: 12px; color: #888; margin-bottom: 3px; }
+        .detail-item .dv { font-size: 14px; color: #333; font-weight: 500; word-break: break-all; }
+        .detail-item.full { grid-column: 1 / -1; }
+        .section-title { font-size: 15px; font-weight: 600; margin: 20px 0 12px; padding-bottom: 8px; border-bottom: 2px solid #1a73e8; color: #1a73e8; }
+        .section-card { background: #f8f9fa; border-radius: 8px; padding: 16px; margin-bottom: 12px; border-left: 3px solid #1a73e8; }
+        .section-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+        .section-item .sl { font-size: 11px; color: #999; }
+        .section-item .sv { font-size: 13px; color: #333; word-break: break-all; }
+        .content-section { margin-top: 16px; }
+        .content-section h3 { font-size: 15px; font-weight: 600; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #eee; }
+        .content-text { font-size: 14px; line-height: 1.8; color: #555; max-height: 500px; overflow-y: auto; }
+        .content-text .table-row { display: flex; background: #f0f2f5; border-radius: 4px; margin: 4px 0; padding: 6px 10px; font-size: 13px; line-height: 1.6; }
+        .content-text .table-row .table-cell { flex: 1; padding: 2px 6px; min-width: 80px; word-break: break-all; }
+        .content-text .table-header { font-weight: 600; background: #e8f0fe; }
+        .content-paragraph { margin: 6px 0; line-height: 1.8; text-align: justify; }
+        .content-heading { margin: 16px 0 8px 0; font-weight: 600; color: #1a73e8; font-size: 15px; border-left: 3px solid #1a73e8; padding-left: 10px; }
+        .result-content { margin-bottom: 16px; }
+        .result-grid { display: grid; gap: 12px; }
+        .result-row { display: flex; padding: 12px 16px; background: #f8f9fa; border-radius: 8px; border-left: 4px solid #28a745; }
+        .result-key { font-size: 13px; font-weight: 600; color: #333; min-width: 100px; flex-shrink: 0; }
+        .result-value { font-size: 13px; color: #555; flex: 1; word-break: break-all; }
+        .result-text { padding: 12px 16px; background: #fff; border: 1px solid #eee; border-radius: 8px; font-size: 14px; line-height: 1.7; color: #555; }
+        .attachment-item { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: #f8f9fa; border-radius: 8px; margin-bottom: 8px; transition: background .2s; }
+        .attachment-item:hover { background: #e8f0fe; }
+        .att-icon { font-size: 20px; }
+        .att-link { color: #1a73e8; text-decoration: none; font-size: 14px; font-weight: 500; flex: 1; word-break: break-all; }
+        .att-link:hover { text-decoration: underline; }
+        .att-size { font-size: 12px; color: #888; white-space: nowrap; }
+        .att-type { display: inline-block; padding: 2px 6px; border-radius: 3px; font-size: 11px; font-weight: 600; background: #e8f0fe; color: #1a73e8; text-transform: uppercase; }
+        .att-status { display: inline-block; padding: 2px 6px; border-radius: 3px; font-size: 11px; font-weight: 600; background: #fef7e0; color: #ea8600; }
+        .btn-link { display: inline-block; margin-top: 16px; color: #1a73e8; text-decoration: none; font-size: 14px; }
+        .btn-link:hover { text-decoration: underline; }
+        .loading { text-align: center; padding: 60px; color: #888; font-size: 15px; }
+        .empty { text-align: center; padding: 60px; color: #aaa; }
+        .empty .icon { font-size: 48px; margin-bottom: 12px; }
+        @media (max-width: 768px) {
+            .filter-bar { flex-direction: column; }
+            .filter-group input, .filter-group select { width: 100%; }
+            .modal .detail-grid, .section-grid { grid-template-columns: 1fr; }
+            .bid-card .bid-meta { flex-direction: column; gap: 6px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div class="header-inner">
+            <div>
+                <h1>招标信息采集系统</h1>
+                <div class="subtitle">中国政府采购网 · 中国招标投标公共服务平台 · 全国公共资源交易平台</div>
+            </div>
+        </div>
+    </div>
+    <div class="stats-bar" id="statsBar">
+        <div class="stat-card"><div class="label">信息总量</div><div class="value" id="statTotal">-</div></div>
+        <div class="stat-card"><div class="label">今日新增</div><div class="value green" id="statToday">-</div></div>
+        <div class="stat-card"><div class="label">数据来源</div><div class="value orange" id="statSources">-</div></div>
+        <div class="stat-card"><div class="label">公告类型</div><div class="value" id="statTypes">-</div></div>
+    </div>
+    <div class="container">
+        <div class="filter-bar">
+            <div class="filter-group"><label>关键词</label><input type="text" id="keyword" placeholder="搜索标题、采购单位、代理机构、地区..." /></div>
+            <div class="filter-group"><label>省份</label><select id="province"><option value="">全部省份</option></select></div>
+            <div class="filter-group"><label>城市</label><select id="city"><option value="">全部城市</option></select></div>
+            <div class="filter-group"><label>数据来源</label><select id="source"><option value="">全部来源</option></select></div>
+            <div class="filter-group"><label>公告类型</label><select id="bidType"><option value="">全部类型</option></select></div>
+            <div class="filter-group"><label>招标方式</label><select id="biddingMethod"><option value="">全部方式</option></select></div>
+            <button class="btn btn-primary" onclick="doSearch()">搜索</button>
+            <button class="btn btn-reset" onclick="doReset()">重置</button>
+        </div>
+        <div id="bidList" class="bid-list"><div class="loading">加载中...</div></div>
+        <div class="pagination" id="pagination"></div>
+    </div>
+    <div class="modal-overlay" id="modalOverlay" onclick="closeModal(event)">
+        <div class="modal" id="modalContent">
+            <button class="modal-close" onclick="closeDetail()">&times;</button>
+            <div id="modalBody"></div>
+        </div>
+    </div>
+    <script>
+        let currentPage = 1, totalPages = 1, regionData = null;
+        async function fetchJSON(url) { return (await fetch(url)).json(); }
+        async function loadStats() {
+            try {
+                const r = await fetchJSON('/api/stats');
+                if (r.code === 0) {
+                    document.getElementById('statTotal').textContent = r.data.total.toLocaleString();
+                    document.getElementById('statToday').textContent = r.data.today.toLocaleString();
+                    document.getElementById('statSources').textContent = r.data.by_source.length;
+                    document.getElementById('statTypes').textContent = r.data.by_type.length;
+                }
+            } catch (e) { console.error(e); }
+        }
+        async function loadFilters() {
+            try {
+                const r = await fetchJSON('/api/filters');
+                if (r.code !== 0) return;
+                fillSelect('source', r.data.sources, '全部来源');
+                fillSelect('bidType', r.data.bid_types, '全部类型');
+                fillSelect('biddingMethod', r.data.bidding_methods, '全部方式');
+                fillSelect('province', r.data.provinces || [], '全部省份');
+            } catch (e) { console.error(e); }
+        }
+        async function loadRegions() {
+            try {
+                const r = await fetchJSON('/api/regions');
+                if (r.code === 0) {
+                    regionData = r.data;
+                    const provinceSelect = document.getElementById('province');
+                    provinceSelect.innerHTML = '<option value="">全部省份</option>';
+                    r.data.provinces.forEach(p => {
+                        const o = document.createElement('option');
+                        o.value = p.short_name;
+                        o.textContent = p.name;
+                        provinceSelect.appendChild(o);
+                    });
+                    provinceSelect.onchange = onProvinceChange;
+                }
+            } catch (e) { console.error(e); }
+        }
+        function onProvinceChange() {
+            const province = document.getElementById('province').value;
+            const citySelect = document.getElementById('city');
+            citySelect.innerHTML = '<option value="">全部城市</option>';
+            if (province && regionData && regionData.cities[province]) {
+                regionData.cities[province].forEach(city => {
+                    const o = document.createElement('option');
+                    o.value = city;
+                    o.textContent = city;
+                    citySelect.appendChild(o);
+                });
+            }
+        }
+        function fillSelect(id, items, allLabel) {
+            const sel = document.getElementById(id);
+            sel.innerHTML = '<option value="">' + allLabel + '</option>';
+            items.forEach(v => { const o = document.createElement('option'); o.value = v; o.textContent = v; sel.appendChild(o); });
+        }
+        async function loadBids(page) {
+            currentPage = page || 1;
+            const params = new URLSearchParams({
+                page: currentPage, page_size: 20,
+                keyword: document.getElementById('keyword').value.trim(),
+                province: document.getElementById('province').value,
+                city: document.getElementById('city').value,
+                source: document.getElementById('source').value,
+                bid_type: document.getElementById('bidType').value,
+                bidding_method: document.getElementById('biddingMethod').value,
+            });
+            const listEl = document.getElementById('bidList');
+            listEl.innerHTML = '<div class="loading">加载中...</div>';
+            try {
+                const r = await fetchJSON('/api/bids?' + params.toString());
+                if (r.code !== 0) { listEl.innerHTML = '<div class="empty"><div class="icon">⚠</div>加载失败</div>'; return; }
+                const { items, total, total_pages } = r.data;
+                totalPages = total_pages;
+                if (!items.length) { listEl.innerHTML = '<div class="empty"><div class="icon">📋</div>暂无数据</div>'; document.getElementById('pagination').innerHTML = ''; return; }
+                listEl.innerHTML = items.map(b => {
+                    const isResult = b.bid_type === '交易结果';
+                    const cardStyle = isResult ? 'border-left-color: #34a853;' : '';
+                    const titlePrefix = isResult ? '🏆 ' : '';
+                    return `<div class="bid-card" style="${cardStyle}" onclick="showDetail(${b.id})">
+                        <div class="bid-title">${titlePrefix}${esc(b.title)}</div>
+                        <div class="bid-meta">
+                            <span class="tag tag-source">${esc(b.source)}</span>
+                            ${b.bid_type ? `<span class="tag ${getTagClass(b.bid_type)}">${esc(b.bid_type)}</span>` : ''}
+                            ${b.bidding_method ? `<span class="tag tag-method">${esc(b.bidding_method)}</span>` : ''}
+                            ${b.province ? `<span>📍 ${esc(b.province)}${b.city ? ' ' + esc(b.city) : ''}</span>` : ''}
+                            ${isResult && b.winner ? `<span>🏆 ${esc(b.winner)}</span>` : ''}
+                            ${isResult && b.win_amount ? `<span>� ${esc(b.win_amount)}</span>` : ''}
+                            ${!isResult && b.buyer ? `<span>🏢 ${esc(b.buyer)}</span>` : ''}
+                            ${!isResult && b.budget ? `<span>💰 ${esc(b.budget)}</span>` : ''}
+                            ${!isResult && b.deadline ? `<span>⏰ 截止: ${esc(b.deadline)}</span>` : ''}
+                            ${b.publish_date ? `<span>📅 ${fmtDate(b.publish_date)}</span>` : ''}
+                        </div>
+                    </div>`;
+                }).join('');
+                renderPagination(total, total_pages);
+            } catch (e) { listEl.innerHTML = '<div class="empty"><div class="icon">⚠</div>加载失败</div>'; console.error(e); }
+        }
+        function renderPagination(total, tp) {
+            const el = document.getElementById('pagination');
+            if (tp <= 1) { el.innerHTML = `<span class="page-info">共 ${total} 条</span>`; return; }
+            let h = `<button ${currentPage<=1?'disabled':''} onclick="loadBids(${currentPage-1})">上一页</button>`;
+            const [s,e] = getPageRange(currentPage, tp);
+            if (s > 1) { h += `<button onclick="loadBids(1)">1</button>`; if (s > 2) h += `<span class="page-info">...</span>`; }
+            for (let i = s; i <= e; i++) h += `<button class="${i===currentPage?'active':''}" onclick="loadBids(${i})">${i}</button>`;
+            if (e < tp) { if (e < tp - 1) h += `<span class="page-info">...</span>`; h += `<button onclick="loadBids(${tp})">${tp}</button>`; }
+            h += `<button ${currentPage>=tp?'disabled':''} onclick="loadBids(${currentPage+1})">下一页</button>`;
+            h += `<span class="page-info">共 ${total} 条</span>`;
+            el.innerHTML = h;
+        }
+        function getPageRange(c, t) { let s = Math.max(1, c-2), e = Math.min(t, s+4); if (e-s < 4) s = Math.max(1, e-4); return [s, e]; }
+        async function showDetail(id) {
+            const overlay = document.getElementById('modalOverlay'), body = document.getElementById('modalBody');
+            body.innerHTML = '<div class="loading">加载中...</div>';
+            overlay.classList.add('active');
+            try {
+                const r = await fetchJSON('/api/bids/' + id);
+                if (r.code !== 0) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
+                const d = r.data;
+                const isResult = d.bid_type === '交易结果';
+                let html = `<h2>${isResult ? '🏆 ' : ''}${esc(d.title)}</h2>
+                <div class="detail-grid">
+                    <div class="detail-item"><div class="dl">数据来源</div><div class="dv">${esc(d.source)}</div></div>
+                    <div class="detail-item"><div class="dl">公告类型</div><div class="dv">${esc(d.bid_type||'-')}</div></div>
+                    <div class="detail-item"><div class="dl">公告性质</div><div class="dv">${esc(d.notice_nature||'-')}</div></div>
+                    <div class="detail-item"><div class="dl">招标方式</div><div class="dv">${esc(d.bidding_method||'-')}</div></div>
+                    <div class="detail-item"><div class="dl">采购单位</div><div class="dv">${esc(d.buyer||'-')}</div></div>
+                    <div class="detail-item"><div class="dl">采购联系人/电话</div><div class="dv">${esc(d.buyer_contact||'-')}</div></div>
+                    <div class="detail-item"><div class="dl">招标代理机构</div><div class="dv">${esc(d.agent||'-')}</div></div>
+                    <div class="detail-item"><div class="dl">代理联系人/电话</div><div class="dv">${esc(d.agent_contact||'-')}</div></div>
+                    <div class="detail-item"><div class="dl">预算金额</div><div class="dv">${esc(d.budget||'-')}</div></div>
+                    <div class="detail-item"><div class="dl">发布时间</div><div class="dv">${d.publish_date?fmtDate(d.publish_date):'-'}</div></div>
+                    <div class="detail-item"><div class="dl">投标截止日期</div><div class="dv">${esc(d.deadline||'-')}</div></div>
+                    <div class="detail-item"><div class="dl">开标时间</div><div class="dv">${esc(d.open_bid_time||'-')}</div></div>
+                    <div class="detail-item full"><div class="dl">监管部门</div><div class="dv">${esc(d.supervisor||'-')}</div></div>
+                    ${isResult && d.winner ? '<div class="detail-item full"><div class="dl">🏆 中标单位</div><div class="dv" style="color:#34a853;font-weight:700;">' + esc(d.winner) + '</div></div>' : ''}
+                    ${isResult && d.win_amount ? '<div class="detail-item full"><div class="dl">💰 中标金额</div><div class="dv" style="color:#34a853;font-weight:700;">' + esc(d.win_amount) + '</div></div>' : ''}
+                </div>`;
+                if (d.sections && d.sections.length) {
+                    html += `<div class="section-title">标段信息（共 ${d.sections.length} 个标段/包）</div>`;
+                    d.sections.forEach((s, i) => {
+                        html += `<div class="section-card"><div class="section-grid">
+                            <div class="section-item"><div class="sl">标段名称</div><div class="sv">${esc(s.section_name||'-')}</div></div>
+                            <div class="section-item"><div class="sl">包编号</div><div class="sv">${esc(s.package_number||'-')}</div></div>
+                            <div class="section-item"><div class="sl">估算价(万元)</div><div class="sv">${esc(s.estimated_price||'-')}</div></div>
+                            <div class="section-item"><div class="sl">标段分类名称</div><div class="sv">${esc(s.section_category||'-')}</div></div>
+                            <div class="section-item"><div class="sl">招标类别</div><div class="sv">${esc(s.bidding_category||'-')}</div></div>
+                            <div class="section-item"><div class="sl">招标文件</div><div class="sv">${esc(s.bid_document||'-')}</div></div>
+                            <div class="section-item" style="grid-column:1/-1"><div class="sl">投标人资格条件</div><div class="sv">${esc(s.qualification||'-')}</div></div>
+                            <div class="section-item" style="grid-column:1/-1"><div class="sl">标段内容</div><div class="sv">${esc(s.section_content||'-')}</div></div>
+                        </div></div>`;
+                    });
+                }
+                if (d.attachments && d.attachments.length) {
+                    html += `<div class="section-title">附件下载（共 ${d.attachments.length} 个）</div>`;
+                    d.attachments.forEach(att => {
+                        const sizeStr = att.file_size ? (att.file_size > 1048576 ? (att.file_size/1048576).toFixed(1)+'MB' : (att.file_size/1024).toFixed(1)+'KB') : '';
+                        const typeIcon = {'pdf':'📄','doc':'📝','docx':'📝','xls':'📊','xlsx':'📊','zip':'📦','rar':'📦','ppt':'📑','pptx':'📑'}[att.file_type] || '📎';
+                        const downloadUrl = att.local_path ? `/api/attachments/${att.id}/download` : (att.original_url || '#');
+                        const downloadTarget = att.local_path ? '_blank' : '_blank';
+                        const statusTag = att.local_path ? '' : '<span class="att-status">仅链接</span>';
+                        html += `<div class="attachment-item">
+                            <span class="att-icon">${typeIcon}</span>
+                            <a class="att-link" href="${esc(downloadUrl)}" target="${downloadTarget}">${esc(att.file_name)}</a>
+                            <span class="att-size">${sizeStr}</span>
+                            <span class="att-type">${esc(att.file_type||'').toUpperCase()}</span>
+                            ${statusTag}
+                        </div>`;
+                    });
+                }
+                if (d.transaction_result) {
+                    html += `<div class="section-title">交易结果公示（中标公告）</div><div class="result-content">${formatResultContent(d.transaction_result)}</div>`;
+                }
+                if (d.parent_id) {
+                    html += `<div style="margin:12px 0;padding:12px 16px;background:#e6f4ea;border-radius:8px;font-size:14px;color:#34a853;">📌 此为中标公告，<a href="javascript:void(0)" onclick="showDetail(${d.parent_id})" style="color:#1a73e8;text-decoration:underline;">点击查看关联的招标公告</a></div>`;
+                }
+                if (d.child_bids && d.child_bids.length > 0) {
+                    html += `<div style="margin:12px 0;padding:12px 16px;background:#fef7e0;border-radius:8px;font-size:14px;color:#b06000;">🏆 此招标已有中标公告：`;
+                    d.child_bids.forEach(child => {
+                        html += `<a href="javascript:void(0)" onclick="showDetail(${child.id})" style="color:#1a73e8;text-decoration:underline;margin-left:8px;">${esc(child.title ? child.title.substring(0, 40) : '中标公告')}</a>`;
+                        if (child.winner) html += `<span style="color:#34a853;margin-left:4px;">(${esc(child.winner)})</span>`;
+                    });
+                    html += `</div>`;
+                }
+                if (d.content) {
+                    html += `<div class="content-section"><h3>公告内容</h3><div class="content-text">${formatContent(d.content)}</div></div>`;
+                }
+                if (d.url) html += `<a class="btn-link" href="${esc(d.url)}" target="_blank">查看原始链接 →</a>`;
+                body.innerHTML = html;
+            } catch (e) { body.innerHTML = '<div class="empty">加载失败</div>'; console.error(e); }
+        }
+        function closeModal(e) { if (e.target === document.getElementById('modalOverlay')) closeDetail(); }
+        function closeDetail() { document.getElementById('modalOverlay').classList.remove('active'); }
+        function doSearch() { loadBids(1); }
+        function doReset() { document.getElementById('keyword').value=''; document.getElementById('province').value=''; document.getElementById('city').value=''; document.getElementById('source').value=''; document.getElementById('bidType').value=''; document.getElementById('biddingMethod').value=''; loadBids(1); }
+        function formatContent(text) {
+                    if (!text) return '';
+                    
+                    // 预处理：统一换行符
+                    let processed = text
+                        .replace(/\r\n/g, '\n')
+                        .replace(/\r/g, '\n');
+                    
+                    const lines = processed.split('\n');
+                    let html = '';
+                    let inTable = false;
+                    let isFirstRow = true;
+                    let currentParagraph = '';
+                    
+                    // 预处理：合并被换行打断的内容
+                    let mergedLines = [];
+                    let i = 0;
+                    while (i < lines.length) {
+                        const current = lines[i].trim();
+                        
+                        // 0. 检查并合并被换行打断的键名（如 "地\n址："）
+                        if (current.length === 1 && /^[\u4e00-\u9fa5]$/.test(current)) {
+                            let temp = current;
+                            let j = i + 1;
+                            let foundColon = false;
+                            while (j < lines.length && j - i <= 3) {
+                                const nextLine = lines[j].trim();
+                                if (!nextLine) {
+                                    j += 1;
+                                    continue;
+                                }
+                                temp += nextLine;
+                                if (/[：:]/.test(nextLine)) {
+                                    foundColon = true;
+                                    j += 1;
+                                    break;
+                                }
+                                j += 1;
+                            }
+                            if (foundColon) {
+                                // 找到了冒号，继续合并值
+                                while (j < lines.length) {
+                                    const nextLine = lines[j].trim();
+                                    if (!nextLine) {
+                                        j += 1;
+                                        continue;
+                                    }
+                                    const isNextKeyValue = /^[\u4e00-\u9fa5]{2,10}[：:]/.test(nextLine);
+                                    const isNextHeading = /^[一二三四五六七八九十]+、/.test(nextLine) || 
+                                                          /^\d+[.、]\s*[\u4e00-\u9fa5]/.test(nextLine);
+                                    if (isNextKeyValue || isNextHeading) {
+                                        break;
+                                    }
+                                    if (temp.endsWith('：') || temp.endsWith(':') || temp.endsWith('，') || temp.endsWith('、')) {
+                                        temp += nextLine;
+                                    } else {
+                                        temp += ' ' + nextLine;
+                                    }
+                                    j += 1;
+                                }
+                                mergedLines.push(temp);
+                                i = j;
+                                continue;
+                            }
+                        }
+                        
+                        // 1. 处理数字标题（如 "2\n、\n标段划分"）
+                        if (/^\d+$/.test(current)) {
+                            let temp = current;
+                            let j = i + 1;
+                            let found_punc = false;
+                            while (j < lines.length) {
+                                const nextLine = lines[j].trim();
+                                if (!nextLine) {
+                                    j += 1;
+                                    continue;
+                                }
+                                if (/^[.、]$/.test(nextLine)) {
+                                    temp += nextLine;
+                                    j += 1;
+                                    found_punc = true;
+                                    break;
+                                } else if (/^[.、]/.test(nextLine)) {
+                                    temp += nextLine;
+                                    j += 1;
+                                    found_punc = true;
+                                    break;
+                                } else {
+                                    break;
+                                }
+                            }
+                            if (found_punc) {
+                                if (/^\d+[.、]$/.test(temp)) {
+                                    while (j < lines.length) {
+                                        const nextLine = lines[j].trim();
+                                        if (!nextLine) {
+                                            j += 1;
+                                            continue;
+                                        }
+                                        if (nextLine.length <= 18) {
+                                            temp += nextLine;
+                                            j += 1;
+                                            break;
+                                        } else {
+                                            break;
+                                        }
+                                    }
+                                }
+                                mergedLines.push(temp);
+                                i = j;
+                            } else {
+                                mergedLines.push(lines[i]);
+                                i += 1;
+                            }
+                        } 
+                        // 2. 处理数字+标点的标题（如 "2、"）
+                        else if (/^\d+[.、]$/.test(current)) {
+                            let temp = current;
+                            let j = i + 1;
+                            let found = false;
+                            while (j < lines.length) {
+                                const nextLine = lines[j].trim();
+                                if (!nextLine) {
+                                    j += 1;
+                                    continue;
+                                }
+                                if (nextLine.length <= 18) {
+                                    temp += nextLine;
+                                    j += 1;
+                                    found = true;
+                                    break;
+                                } else {
+                                    break;
+                                }
+                            }
+                            if (found) {
+                                mergedLines.push(temp);
+                                i = j;
+                            } else {
+                                mergedLines.push(lines[i]);
+                                i += 1;
+                            }
+                        }
+                        // 3. 处理键值对开头（如 "投诉电话："）
+                        else if (/^[\u4e00-\u9fa5]{1,10}[：:]\s*$/.test(current)) {
+                            let temp = current;
+                            let j = i + 1;
+                            while (j < lines.length) {
+                                const nextLine = lines[j].trim();
+                                if (!nextLine) {
+                                    j += 1;
+                                    continue;
+                                }
+                                const isNextKeyValue = /^[\u4e00-\u9fa5]{2,10}[：:]/.test(nextLine);
+                                const isNextHeading = /^[一二三四五六七八九十]+、/.test(nextLine) || 
+                                                      /^\d+[.、]\s*[\u4e00-\u9fa5]/.test(nextLine);
+                                // 如果下一行只有一个中文字符，可能是键名的一部分，停止合并
+                                const isPossibleKeyFragment = nextLine.length === 1 && /^[\u4e00-\u9fa5]$/.test(nextLine);
+                                if (isNextKeyValue || isNextHeading || isPossibleKeyFragment) {
+                                    break;
+                                }
+                                if (temp.endsWith('：') || temp.endsWith(':') || temp.endsWith('，') || temp.endsWith('、')) {
+                                    temp += nextLine;
+                                } else {
+                                    temp += ' ' + nextLine;
+                                }
+                                j += 1;
+                            }
+                            mergedLines.push(temp);
+                            i = j;
+                        }
+                        // 4. 处理日期相关的键值对（如 "日 期："）
+                        else if (/^(日\s*期|日)[：:]/.test(current)) {
+                            let temp = current;
+                            let j = i + 1;
+                            while (j < lines.length) {
+                                const nextLine = lines[j].trim();
+                                if (!nextLine) {
+                                    j += 1;
+                                    continue;
+                                }
+                                const isDatePart = /\d+/.test(nextLine) || /[年月日]/.test(nextLine);
+                                const isNextKeyValue = /^[\u4e00-\u9fa5]{2,10}[：:]/.test(nextLine);
+                                const isNextHeading = /^[一二三四五六七八九十]+、/.test(nextLine) || 
+                                                      /^\d+[.、]\s*[\u4e00-\u9fa5]/.test(nextLine);
+                                
+                                if (isNextKeyValue || isNextHeading) {
+                                    break;
+                                }
+                                if (isDatePart) {
+                                    temp += nextLine;
+                                    j += 1;
+                                } else {
+                                    break;
+                                }
+                            }
+                            mergedLines.push(temp);
+                            i = j;
+                        }
+                        else {
+                            mergedLines.push(lines[i]);
+                            i += 1;
+                        }
+                    }
+                    
+                    for (let i = 0; i < mergedLines.length; i++) {
+                        const line = mergedLines[i];
+                        const trimmed = line.trim();
+                        
+                        if (trimmed === '【表格】') {
+                            if (currentParagraph) {
+                                html += '<div class="content-paragraph">' + esc(currentParagraph) + '</div>';
+                                currentParagraph = '';
+                            }
+                            inTable = true;
+                            isFirstRow = true;
+                            continue;
+                        }
+                        if (trimmed === '【/表格】') {
+                            inTable = false;
+                            continue;
+                        }
+                        
+                        if (inTable && trimmed.includes('|')) {
+                            if (currentParagraph) {
+                                html += '<div class="content-paragraph">' + esc(currentParagraph) + '</div>';
+                                currentParagraph = '';
+                            }
+                            const cells = trimmed.split('|').map(c => c.trim()).filter(c => c);
+                            const cls = isFirstRow ? 'table-row table-header' : 'table-row';
+                            html += `<div class="${cls}">${cells.map(c => `<div class="table-cell">${esc(c)}</div>`).join('')}</div>`;
+                            isFirstRow = false;
+                        } else if (inTable) {
+                            inTable = false;
+                            isFirstRow = true;
+                            if (trimmed) {
+                                currentParagraph = currentParagraph ? currentParagraph + ' ' + trimmed : trimmed;
+                            }
+                        } else {
+                            isFirstRow = true;
+                            
+                            if (trimmed) {
+                                // 检查是否是标题
+                                const isHeading = /^[一二三四五六七八九十]+、/.test(trimmed) || 
+                                                  /^\d+[.、]\s*[\u4e00-\u9fa5]/.test(trimmed);
+                                
+                                // 检查是否是键值对（如："联系人：张三"）
+                                const isKeyValue = /^[\u4e00-\u9fa5]{1,10}[：:]/.test(trimmed);
+                                
+                                if (isHeading || isKeyValue) {
+                                    if (currentParagraph) {
+                                        html += '<div class="content-paragraph">' + esc(currentParagraph) + '</div>';
+                                        currentParagraph = '';
+                                    }
+                                    if (isHeading) {
+                                        html += '<div class="content-heading">' + esc(trimmed) + '</div>';
+                                    } else {
+                                        html += '<div class="content-paragraph">' + esc(trimmed) + '</div>';
+                                    }
+                                } else {
+                                    if (currentParagraph) {
+                                        if (currentParagraph.endsWith('，') || currentParagraph.endsWith('、') || 
+                                            currentParagraph.endsWith('（') || currentParagraph.endsWith('【') ||
+                                            currentParagraph.endsWith('「') || currentParagraph.endsWith('『') ||
+                                            currentParagraph.endsWith('"') || currentParagraph.endsWith("'")) {
+                                            currentParagraph += trimmed;
+                                        } else {
+                                            currentParagraph += ' ' + trimmed;
+                                        }
+                                    } else {
+                                        currentParagraph = trimmed;
+                                    }
+                                }
+                            } else {
+                                if (currentParagraph) {
+                                    html += '<div class="content-paragraph">' + esc(currentParagraph) + '</div>';
+                                    currentParagraph = '';
+                                }
+                            }
+                        }
+                    }
+                    
+                    if (currentParagraph) {
+                        html += '<div class="content-paragraph">' + esc(currentParagraph) + '</div>';
+                    }
+                    
+                    return html;
+                }
+                function formatResultContent(text) {
+                    if (!text) return '';
+                    const lines = text.split('\n');
+                    let html = '<div class="result-grid">';
+                    let currentKey = '';
+                    let currentValue = '';
+                    
+                    const keyPatterns = [
+                        /^(中标人|成交供应商|中标供应商|成交单位|供应商名称)[：:]/,
+                        /^(中标金额|成交金额|中标价|成交价)[：:]/,
+                        /^(评标委员会|评审专家|评标专家)[：:]/,
+                        /^(服务期限|工期|交货期|供货期)[：:]/,
+                        /^(质量标准|质量要求)[：:]/,
+                        /^(代理服务费|招标代理费)[：:]/,
+                        /^(公示期|公示时间)[：:]/,
+                        /^(监督电话|投诉电话|联系电话)[：:]/,
+                        /^(地址|联系方式)[：:]/,
+                    ];
+                    
+                    for (const line of lines) {
+                        const trimmed = line.trim();
+                        if (!trimmed) continue;
+                        
+                        let matched = false;
+                        for (const pattern of keyPatterns) {
+                            const match = trimmed.match(pattern);
+                            if (match) {
+                                if (currentKey && currentValue) {
+                                    html += `<div class="result-row"><div class="result-key">${esc(currentKey)}</div><div class="result-value">${esc(currentValue)}</div></div>`;
+                                }
+                                currentKey = match[1];
+                                currentValue = trimmed.replace(pattern, '').trim();
+                                matched = true;
+                                break;
+                            }
+                        }
+                        
+                        if (!matched) {
+                            if (currentKey) {
+                                currentValue += ' ' + trimmed;
+                            } else {
+                                html += `<div class="result-text">${esc(trimmed)}</div>`;
+                            }
+                        }
+                    }
+                    
+                    if (currentKey && currentValue) {
+                        html += `<div class="result-row"><div class="result-key">${esc(currentKey)}</div><div class="result-value">${esc(currentValue)}</div></div>`;
+                    }
+                    
+                    html += '</div>';
+                    return html;
+                }
+                function esc(s) { if (!s) return ''; const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+        function fmtDate(s) { return s ? s.substring(0,16).replace('T',' ') : ''; }
+        function getTagClass(t) { if (t.includes('招标') && !t.includes('中标')) return 'tag-zb'; if (t.includes('中标')||t.includes('成交')) return 'tag-zbgs'; return 'tag-other'; }
+        document.getElementById('keyword').addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });
+        loadStats(); loadFilters(); loadRegions(); loadBids(1);
+    </script>
+</body>
+</html>

@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>招标信息采集系统 - 管理后台</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        :root {
+            --primary: #4f46e5;
+            --primary-light: #6366f1;
+            --success: #10b981;
+            --warning: #f59e0b;
+            --danger: #ef4444;
+            --gray-50: #f9fafb;
+            --gray-100: #f3f4f6;
+            --gray-200: #e5e7eb;
+            --gray-300: #d1d5db;
+            --gray-500: #6b7280;
+            --gray-700: #374151;
+            --gray-900: #111827;
+        }
+        body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: var(--gray-50); color: var(--gray-900); }
+        
+        .app-layout { display: flex; min-height: 100vh; }
+        
+        .sidebar { width: 240px; background: linear-gradient(180deg, #1e1b4b 0%, #312e81 100%); color: white; position: fixed; height: 100vh; overflow-y: auto; z-index: 100; transition: transform 0.3s; }
+        .sidebar-header { padding: 20px; border-bottom: 1px solid rgba(255,255,255,0.1); }
+        .sidebar-header h2 { font-size: 18px; font-weight: 600; }
+        .sidebar-header p { font-size: 12px; opacity: 0.6; margin-top: 4px; }
+        .nav-item { display: flex; align-items: center; padding: 14px 20px; cursor: pointer; font-size: 14px; border-left: 3px solid transparent; transition: all 0.2s; }
+        .nav-item:hover { background: rgba(255,255,255,0.08); }
+        .nav-item.active { background: rgba(99,102,241,0.3); border-left-color: #818cf8; }
+        .nav-icon { width: 20px; margin-right: 10px; text-align: center; font-size: 16px; }
+
+        .main-content { margin-left: 240px; flex: 1; min-height: 100vh; }
+        .top-bar { background: white; padding: 16px 24px; display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--gray-200); position: sticky; top: 0; z-index: 50; }
+        .top-bar h1 { font-size: 18px; font-weight: 600; }
+        .top-right { display: flex; align-items: center; gap: 12px; }
+        .status-badge { padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: 500; }
+        .status-badge.online { background: #ecfdf5; color: #059669; }
+        .status-badge.offline { background: #fef2f2; color: #dc2626; }
+
+        .page { display: none; padding: 24px; animation: fadeIn 0.3s ease; }
+        .page.active { display: block; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+
+        .stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px; margin-bottom: 24px; }
+        .stat-card { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
+        .stat-card .icon { width: 44px; height: 44px; border-radius: 10px; display: flex; align-items: center; justify-content: center; font-size: 20px; margin-bottom: 12px; }
+        .stat-card .value { font-size: 28px; font-weight: 700; color: var(--gray-900); }
+        .stat-card .label { font-size: 13px; color: var(--gray-500); margin-top: 4px; }
+        .stat-card.blue .icon { background: #eff6ff; color: #3b82f6; }
+        .stat-card.green .icon { background: #ecfdf5; color: #10b981; }
+        .stat-card.orange .icon { background: #fff7ed; color: #f97316; }
+        .stat-card.purple .icon { background: #faf5ff; color: #a855f7; }
+        .stat-card.red .icon { background: #fef2f2; color: #ef4444; }
+
+        .card { background: white; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); overflow: hidden; margin-bottom: 24px; }
+        .card-header { padding: 16px 20px; border-bottom: 1px solid var(--gray-200); display: flex; justify-content: space-between; align-items: center; }
+        .card-header h3 { font-size: 15px; font-weight: 600; }
+        .card-body { padding: 20px; }
+
+        table { width: 100%; border-collapse: collapse; }
+        th { text-align: left; padding: 12px 16px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--gray-500); background: var(--gray-50); border-bottom: 1px solid var(--gray-200); }
+        td { padding: 12px 16px; font-size: 13px; border-bottom: 1px solid var(--gray-100); vertical-align: middle; }
+        tr:hover td { background: var(--gray-50); }
+
+        .btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 18px; border-radius: 8px; font-size: 13px; font-weight: 500; cursor: pointer; border: none; transition: all 0.15s; }
+        .btn-primary { background: var(--primary); color: white; }
+        .btn-primary:hover { background: var(--primary-light); }
+        .btn-success { background: var(--success); color: white; }
+        .btn-success:hover { opacity: 0.9; }
+        .btn-danger { background: var(--danger); color: white; }
+        .btn-danger:hover { opacity: 0.9; }
+        .btn-warning { background: var(--warning); color: white; }
+        .btn-warning:hover { opacity: 0.9; }
+        .btn-sm { padding: 5px 12px; font-size: 12px; }
+        .btn-outline { background: transparent; border: 1px solid var(--gray-300); color: var(--gray-700); }
+        .btn-outline:hover { background: var(--gray-100); }
+
+        .tag { display: inline-block; padding: 3px 10px; border-radius: 20px; font-size: 11px; font-weight: 500; }
+        .tag-success { background: #ecfdf5; color: #059669; }
+        .tag-running { background: #eff6ff; color: #2563eb; }
+        .tag-error { background: #fef2f2; color: #dc2626; }
+        .tag-idle { background: var(--gray-100); color: var(--gray-500); }
+        .tag-stopped { background: #fffbeb; color: #d97706; }
+        .tag-active { background: #ecfdf5; color: #059669; }
+        .tag-inactive { background: #fef2f2; color: #dc2626; }
+
+        .task-row { display: flex; align-items: center; padding: 16px 20px; border-bottom: 1px solid var(--gray-100); }
+        .task-row:last-child { border-bottom: none; }
+        .task-info { flex: 1; }
+        .task-name { font-weight: 600; font-size: 14px; }
+        .task-desc { font-size: 12px; color: var(--gray-500); margin-top: 2px; }
+        .task-status-area { text-align: right; min-width: 160px; }
+        .task-progress { font-size: 12px; color: var(--gray-500); margin-top: 4px; }
+        .task-actions { display: flex; gap: 8px; margin-left: 16px; }
+
+        .modal-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 999; align-items: center; justify-content: center; }
+        .modal-overlay.show { display: flex; }
+        .modal { background: white; border-radius: 16px; width: 480px; max-width: 90vw; max-height: 85vh; overflow-y: auto; animation: modalIn 0.25s ease; }
+        @keyframes modalIn { from { opacity: 0; transform: scale(0.95) translateY(10px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+        .modal-header { padding: 20px 24px; border-bottom: 1px solid var(--gray-200); display: flex; justify-content: space-between; align-items: center; }
+        .modal-header h3 { font-size: 17px; font-weight: 600; }
+        .modal-close { background: none; border: none; font-size: 22px; cursor: pointer; color: var(--gray-400); line-height: 1; }
+        .modal-close:hover { color: var(--gray-700); }
+        .modal-body { padding: 24px; }
+        .form-group { margin-bottom: 18px; }
+        .form-group label { display: block; font-size: 13px; font-weight: 500; margin-bottom: 6px; color: var(--gray-700); }
+        .form-group input, .form-group select, .form-group textarea { width: 100%; padding: 10px 14px; border: 1px solid var(--gray-300); border-radius: 8px; font-size: 14px; outline: none; transition: border-color 0.15s; }
+        .form-group input:focus, .form-group select:focus, .form-group textarea:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(79,70,229,0.1); }
+        .form-group textarea { resize: vertical; min-height: 80px; }
+        .modal-footer { padding: 16px 24px; border-top: 1px solid var(--gray-200); display: flex; justify-content: flex-end; gap: 10px; }
+
+        .scheduler-panel { background: linear-gradient(135deg, #f0fdf4 0%, #ecfdf5 100%); border: 1px solid #bbf7d0; border-radius: 12px; padding: 20px; }
+        .scheduler-status { display: flex; align-items: center; gap: 16px; margin-bottom: 16px; }
+        .scheduler-dot { width: 12px; height: 12px; border-radius: 50%; }
+        .scheduler-dot.on { background: var(--success); box-shadow: 0 0 8px rgba(16,185,129,0.5); animation: pulse 2s infinite; }
+        .scheduler-dot.off { background: var(--gray-300); }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+        .scheduler-info { font-size: 13px; color: var(--gray-700); }
+
+        .key-display { font-family: 'SF Mono', Monaco, monospace; font-size: 13px; background: var(--gray-50); padding: 8px 12px; border-radius: 6px; word-break: break-all; color: var(--primary); }
+
+        .empty-state { text-align: center; padding: 48px 20px; color: var(--gray-400); }
+        .empty-state .emoji { font-size: 40px; margin-bottom: 12px; }
+        .empty-state p { font-size: 14px; }
+
+        @media (max-width: 768px) {
+            .sidebar { transform: translateX(-100%); }
+            .sidebar.open { transform: translateX(0); }
+            .main-content { margin-left: 0; }
+            .stats-grid { grid-template-columns: repeat(2, 1fr); }
+        }
+    </style>
+</head>
+<body>
+<div class="app-layout">
+    <aside class="sidebar" id="sidebar">
+        <div class="sidebar-header">
+            <h2>🏗️ 招标信息系统</h2>
+            <p>管理后台 v1.0</p>
+        </div>
+        <div class="nav-item active" onclick="switchPage('dashboard')"><span class="nav-icon">📊</span> 数据总览</div>
+        <div class="nav-item" onclick="switchPage('collector')"><span class="nav-icon">🕷️</span> 采集控制</div>
+        <div class="nav-item" onclick="switchPage('apikeys')"><span class="nav-icon">🔑</span> API Key 管理</div>
+        <div class="nav-item" onclick="switchPage('history')"><span class="nav-icon">📋</span> 运行日志</div>
+    </aside>
+
+    <main class="main-content">
+        <div class="top-bar">
+            <h1 id="pageTitle">数据总览</h1>
+            <div class="top-right">
+                <span class="status-badge online" id="connectionStatus">● 已连接</span>
+                <button class="btn btn-sm btn-outline" onclick="refreshCurrentPage()">🔄 刷新</button>
+            </div>
+        </div>
+
+        <!-- Dashboard Page -->
+        <div class="page active" id="page-dashboard">
+            <div class="stats-grid" id="dashboardStats"></div>
+            
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 20px;">
+                <div class="card">
+                    <div class="card-header"><h3>📈 数据来源分布</h3></div>
+                    <div class="card-body" id="sourceChart"></div>
+                </div>
+                <div class="card">
+                    <div class="card-header"><h3>📊 公告类型分布</h3></div>
+                    <div class="card-body" id="typeChart"></div>
+                </div>
+            </div>
+
+            <div class="card" style="margin-top: 20px;">
+                <div class="card-header"><h3>🕐 最近采集的招标信息</h3><button class="btn btn-sm btn-outline" onclick="loadDashboard()">刷新</button></div>
+                <table><thead><tr><th>ID</th><th>标题</th><th>来源</th><th>类型</th><th>发布时间</th></tr></thead>
+                <tbody id="recentBids"></tbody></table>
+            </div>
+        </div>
+
+        <!-- Collector Page -->
+        <div class="page" id="page-collector">
+            <div class="card" style="margin-bottom: 20px;">
+                <div class="card-header"><h3>🕷️ 采集器状态</h3></div>
+                <div class="card-body" id="collectorTasks"></div>
+            </div>
+
+            <div class="card" style="margin-bottom: 20px;">
+                <div class="card-header"><h3>⏰ 定时任务</h3></div>
+                <div class="card-body">
+                    <div class="scheduler-panel" id="schedulerPanel"></div>
+                </div>
+            </div>
+
+            <div class="card">
+                <div class="card-header"><h3>⚡ 快捷操作</h3></div>
+                <div class="card-body" style="display:flex;gap:12px;flex-wrap:wrap;">
+                    <button class="btn btn-primary" onclick="startAllCollectors()">▶ 启动全部采集</button>
+                    <button class="btn btn-success" onclick="showStartScheduler()">⏰ 开启定时采集</button>
+                    <button class="btn btn-danger" onclick="stopScheduler()">⏹ 停止定时采集</button>
+                    <label style="display:flex;align-items:center;font-size:13px;color:#6b7280;">
+                        每次采集页数:
+                        <input type="number" id="globalMaxPages" value="5" min="1" max="50" style="width:60px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;margin-left:6px;">
+                    </label>
+                </div>
+            </div>
+        </div>
+
+        <!-- API Keys Page -->
+        <div class="page" id="page-apikeys">
+            <div class="card">
+                <div class="card-header">
+                    <h3>🔑 API Key 列表</h3>
+                    <button class="btn btn-primary btn-sm" onclick="showCreateKeyModal()">+ 新建 Key</button>
+                </div>
+                <table><thead><tr><th>名称</th><th>Key 前缀</th><th>频率限制</th><th>今日请求</th><th>总请求</th><th>状态</th><th>创建时间</th><th>操作</th></tr></thead>
+                <tbody id="keysTableBody"></tbody></table>
+            </div>
+        </div>
+
+        <!-- History Page -->
+        <div class="page" id="page-history">
+            <div class="card">
+                <div class="card-header"><h3>📋 采集运行历史</h3><button class="btn btn-sm btn-outline" onclick="loadHistory()">刷新</button></div>
+                <table><thead><tr><th>采集器</th><th>开始时间</th><th>结束时间</th><th>采集数量</th><th>状态</th></tr></thead>
+                <tbody id="historyBody"></tbody></table>
+            </div>
+        </div>
+    </main>
+</div>
+
+<!-- Create Key Modal -->
+<div class="modal-overlay" id="createKeyModal">
+    <div class="modal">
+        <div class="modal-header"><h3>新建 API Key</h3><button class="modal-close" onclick="closeModal('createKeyModal')">&times;</button></div>
+        <div class="modal-body">
+            <div class="form-group"><label>名称 *</label><input type="text" id="newKeyName" placeholder="如：客户A"></div>
+            <div class="form-group"><label>描述</label><textarea id="newKeyDesc" placeholder="用途说明..."></textarea></div>
+            <div class="form-group"><label>每小时请求限制</label><input type="number" id="newKeyRateLimit" value="1000" min="1"></div>
+            <div class="form-group"><label>有效期（天，0=永不过期）</label><input type="number" id="newKeyExpiresDays" value="90" min="0"></div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-outline" onclick="closeModal('createKeyModal')">取消</button>
+            <button class="btn btn-primary" onclick="createApiKey()">创建</button>
+        </div>
+    </div>
+</div>
+
+<!-- Key Detail Modal -->
+<div class="modal-overlay" id="keyDetailModal">
+    <div class="modal">
+        <div class="modal-header"><h3>API Key 详情</h3><button class="modal-close" onclick="closeModal('keyDetailModal')">&times;</button></div>
+        <div class="modal-body" id="keyDetailContent"></div>
+        <div class="modal-footer">
+            <button class="btn btn-outline" onclick="closeModal('keyDetailModal')">关闭</button>
+        </div>
+    </div>
+</div>
+
+<!-- Scheduler Config Modal -->
+<div class="modal-overlay" id="schedulerModal">
+    <div class="modal">
+        <div class="modal-header"><h3>配置定时采集</h3><button class="modal-close" onclick="closeModal('schedulerModal')">&times;</button></div>
+        <div class="modal-body">
+            <div class="form-group"><label>执行间隔（小时）</label><input type="number" id="scheduleInterval" value="4" min="1" max="168"></div>
+            <p style="font-size:12px;color:#6b7280;">定时任务将按设定间隔自动执行全部采集器，每次默认采集3页。</p>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-outline" onclick="closeModal('schedulerModal')">取消</button>
+            <button class="btn btn-success" onclick="confirmStartScheduler()">确认启动</button>
+        </div>
+    </div>
+</div>
+
+<script>
+const API_BASE = '/api';
+const ADMIN_TOKEN = 'bid_admin_2026_secure_token';
+
+function adminHeaders() {
+    return { 'X-Admin-Token': ADMIN_TOKEN, 'Content-Type': 'application/json' };
+}
+
+async function apiGet(path) {
+    const res = await fetch(API_BASE + path, { headers: adminHeaders() });
+    return res.json();
+}
+
+async function apiPost(path, body = null) {
+    const opts = { method: 'POST', headers: adminHeaders() };
+    if (body) opts.body = JSON.stringify(body);
+    const res = await fetch(API_BASE + path, opts);
+    return res.json();
+}
+
+let currentPage = 'dashboard';
+let refreshTimer = null;
+
+function switchPage(pageName) {
+    currentPage = pageName;
+    document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    document.querySelector(`[onclick="switchPage('${pageName}')"]`).classList.add('active');
+    document.getElementById(`page-${pageName}`).classList.add('active');
+    
+    const titles = { dashboard: '数据总览', collector: '采集控制', apikeys: 'API Key 管理', history: '运行日志' };
+    document.getElementById('pageTitle').textContent = titles[pageName] || pageName;
+    
+    if (refreshTimer) clearInterval(refreshTimer);
+    
+    if (pageName === 'dashboard') loadDashboard();
+    else if (pageName === 'collector') loadCollector();
+    else if (pageName === 'apikeys') loadApiKeys();
+    else if (pageName === 'history') loadHistory();
+
+    if (pageName === 'collector') {
+        refreshTimer = setInterval(loadCollector, 8000);
+    }
+}
+
+function refreshCurrentPage() { switchPage(currentPage); }
+
+// ========== Dashboard ==========
+async function loadDashboard() {
+    try {
+        const [statsRes, bidsRes] = await Promise.all([
+            apiGet('/stats'),
+            apiGet('/bids?page_size=5'),
+        ]);
+        renderDashboardStats(statsRes.data);
+        renderRecentBids(bidsRes.data?.items || []);
+    } catch(e) { console.error(e); }
+}
+
+function renderDashboardStats(data) {
+    if (!data) return;
+    document.getElementById('dashboardStats').innerHTML = `
+        <div class="stat-card blue"><div class="icon">📄</div><div class="value">${data.total ?? 0}</div><div class="label">招标信息总数</div></div>
+        <div class="stat-card green"><div class="icon">🆕</div><div class="value">${data.today ?? 0}</div><div class="label">今日新增</div></div>
+        <div class="stat-card orange"><div class="icon">🌐</div><div class="value">${data.by_source?.length ?? 0}</div><div class="label">数据来源数</div></div>
+        <div class="stat-card purple"><div class="icon">🔑</div><div class="value" id="keyCount">-</div><div class="label">API Key 数量</div></div>
+    `;
+    
+    // Source chart
+    let sourceHtml = '';
+    (data.by_source || []).forEach(s => {
+        sourceHtml += `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #f3f4f6;"><span>${s.source}</span><span style="font-weight:600;color:#4f46e5">${s.cnt} 条</span></div>`;
+    });
+    document.getElementById('sourceChart').innerHTML = sourceHtml || '<div class="empty-state"><p>暂无数据</p></div>';
+
+    // Type chart
+    let typeHtml = '';
+    (data.by_type || []).forEach(t => {
+        typeHtml += `<div style="display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid #f3f4f6;"><span>${t.bid_type}</span><span style="font-weight:600;color:#10b981">${t.cnt} 条</span></div>`;
+    });
+    document.getElementById('typeChart').innerHTML = typeHtml || '<div class="empty-state"><p>暂无数据</p></div>';
+
+    // Load key count
+    apiGet('/admin/keys?page_size=1').then(r => {
+        if (r.code === 0 && r.data?.pagination) {
+            document.getElementById('keyCount').textContent = r.data.pagination.total;
+        }
+    }).catch(() => {});
+}
+
+function renderRecentBids(items) {
+    const tbody = document.getElementById('recentBids');
+    if (!items.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty-state">暂无数据</td></tr>'; return; }
+    tbody.innerHTML = items.map(b => `<tr>
+        <td>${b.id}</td>
+        <td style="max-width:350px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${b.title}">${b.title}</td>
+        <td>${b.source||'-'}</td>
+        <td><span class="tag tag-success">${b.bid_type||'-'}</span></td>
+        <td>${b.publish_date ? b.publish_date.split('T')[0] : '-'}</td>
+    </tr>`).join('');
+}
+
+// ========== Collector ==========
+async function loadCollector() {
+    try {
+        const [tasksRes, schedulerRes] = await Promise.all([
+            apiGet('/admin/collector/tasks'),
+            apiGet('/admin/collector/scheduler'),
+        ]);
+        renderTasks(tasksRes.data?.tasks || []);
+        renderScheduler(schedulerRes.data || {});
+    } catch(e) { console.error(e); }
+}
+
+function renderTasks(tasks) {
+    const container = document.getElementById('collectorTasks');
+    container.innerHTML = tasks.map(t => {
+        const statusTag = statusToTag(t.status);
+        return `<div class="task-row">
+            <div class="task-info">
+                <div class="task-name">${t.label} (${t.name})</div>
+                <div class="task-desc">${t.description || ''}</div>
+            </div>
+            <div class="task-status-area">
+                <div>${statusTag}</div>
+                <div class="task-progress">${t.progress || ''}</div>
+                ${t.collected > 0 ? `<div style="font-size:11px;color:#10b981;">已采集 ${t.collected} 条</div>` : ''}
+                ${t.error ? `<div style="font-size:11px;color:#ef4444;margin-top:2px;">${t.error}</div>` : ''}
+            </div>
+            <div class="task-actions">
+                ${t.status === 'running' 
+                    ? `<button class="btn btn-danger btn-sm" onclick="stopTask('${t.name}')">停止</button>`
+                    : `<button class="btn btn-primary btn-sm" onclick="startTask('${t.name}')">启动</button>`
+                }
+            </div>
+        </div>`;
+    }).join('');
+}
+
+function renderScheduler(sched) {
+    const isOn = sched.running;
+    document.getElementById('schedulerPanel').innerHTML = `
+        <div class="scheduler-status">
+            <div class="scheduler-dot ${isOn ? 'on' : 'off'}"></div>
+            <div>
+                <strong style="font-size:14px;">定时采集 ${isOn ? '运行中' : '已停止'}</strong>
+                ${isOn ? `<br><span class="scheduler-info">每 ${sched.interval_hours} 小时执行一次 | 下次运行: ${sched.next_run ? sched.next_run.replace('T',' ').substring(0,19) : '-'}</span>` : ''}
+            </div>
+        </div>
+    `;
+}
+
+function statusToTag(status) {
+    const map = {
+        running: '<span class="tag tag-running">● 运行中</span>',
+        completed: '<span class="tag tag-success">✓ 完成</span>',
+        idle: '<span class="tag tag-idle">○ 空闲</span>',
+        error: '<span class="tag tag-error">✗ 错误</span>',
+        stopped: '<span class="tag tag-stopped">■ 已停止</span>',
+        stopping: '<span class="tag tag-running">◐ 停止中...</span>',
+    };
+    return map[status] || `<span class="tag tag-idle">${status}</span>`;
+}
+
+async function startTask(name) {
+    const pages = parseInt(document.getElementById('globalMaxPages')?.value || 5);
+    const res = await apiPost(`/admin/collector/tasks/${name}/start`, { max_pages: pages });
+    if (res.code === 0) { loadCollector(); alert(res.message); } else { alert(res.message); }
+}
+
+async function stopTask(name) {
+    const res = await apiPost(`/admin/collector/tasks/${name}/stop`);
+    if (res.code === 0) { loadCollector(); } else { alert(res.message); }
+}
+
+async function startAllCollectors() {
+    const pages = parseInt(document.getElementById('globalMaxPages')?.value || 5);
+    const res = await apiPost('/admin/collector/start-all', { max_pages: pages });
+    if (res.code === 0) { loadCollector(); alert('已启动全部采集器'); } else { alert(res.message); }
+}
+
+function showStartScheduler() { openModal('schedulerModal'); }
+async function confirmStartScheduler() {
+    const hours = parseInt(document.getElementById('scheduleInterval').value || 4);
+    closeModal('schedulerModal');
+    const res = await apiPost('/admin/collector/scheduler/start', { interval_hours: hours });
+    if (res.code === 0) { loadCollector(); alert(res.message); } else { alert(res.message); }
+}
+async function stopScheduler() {
+    const res = await apiPost('/admin/collector/scheduler/stop');
+    if (res.code === 0) { loadCollector(); alert(res.message); } else { alert(res.message); }
+}
+
+// ========== API Keys ==========
+async function loadApiKeys() {
+    try {
+        const res = await apiGet('/admin/keys');
+        if (res.code !== 0) return;
+        const items = res.data?.items || [];
+        const tbody = document.getElementById('keysTableBody');
+        if (!items.length) { tbody.innerHTML = '<tr><td colspan="8" class="empty-state">暂无 API Key，点击右上角创建</td></tr>'; return; }
+        tbody.innerHTML = items.map(k => `
+            <tr>
+                <td><strong>${k.name}</strong><br><small style="color:#6b7280">${k.description||''}</small></td>
+                <td><code style="font-size:12px">${k.key_prefix}</code></td>
+                <td>${k.rate_limit}/小时</td>
+                <td>${k.today_requests||0}</td>
+                <td>${k.total_requests||0}</td>
+                <td>${k.is_active ? '<span class="tag tag-active">启用</span>' : '<span class="tag tag-inactive">禁用</span>'}</td>
+                <td style="font-size:12px">${(k.created_at||'').split('T')[0]}</td>
+                <td>
+                    <div style="display:flex;gap:4px;">
+                        <button class="btn btn-sm btn-outline" onclick="viewKeyDetail(${k.id})">详情</button>
+                        <button class="btn btn-sm btn-outline" onclick="refreshKey(${k.id})">刷新</button>
+                        <button class="btn btn-sm btn-outline" style="color:#ef4444;border-color:#fecaca;" onclick="disableKey(${k.id})">禁用</button>
+                    </div>
+                </td>
+            </tr>
+        `).join('');
+    } catch(e) { console.error(e); }
+}
+
+function showCreateKeyModal() { openModal('createKeyModal'); }
+async function createApiKey() {
+    const name = document.getElementById('newKeyName').value.trim();
+    if (!name) { alert('请输入名称'); return; }
+    const body = {
+        name,
+        description: document.getElementById('newKeyDesc').value.trim(),
+        rate_limit: parseInt(document.getElementById('newKeyRateLimit').value),
+        expires_days: parseInt(document.getElementById('newKeyExpiresDays').value),
+    };
+    const res = await apiPost('/admin/keys', body);
+    if (res.code === 0) {
+        closeModal('createKeyModal');
+        alert(`API Key 创建成功！\n\n${res.data.api_key}\n\n请立即保存此 Key，关闭后将无法再次查看。`);
+        loadApiKeys();
+    } else { alert(res.message); }
+}
+
+async function viewKeyDetail(id) {
+    const res = await apiGet(`/admin/keys/${id}`);
+    if (res.code !== 0) { alert(res.message); return; }
+    const k = res.data;
+    document.getElementById('keyDetailContent').innerHTML = `
+        <div style="margin-bottom:16px;">
+            <div class="form-group"><label>名称</label><div style="padding:8px;background:#f9fafb;border-radius:6px;">${k.name}</div></div>
+            <div class="form-group"><label>描述</label><div style="padding:8px;background:#f9fafb;border-radius:6px;">${k.description||'-'}</div></div>
+            <div class="form-group"><label>Key 前缀</label><div class="key-display">${k.key_prefix}</div></div>
+            <div class="form-group"><label>频率限制</label><div style="padding:8px;background:#f9fafb;border-radius:6px;">${k.rate_limit} 次/小时</div></div>
+            <div class="form-group"><label>状态</label><div>${k.is_active ? '<span class="tag tag-active">启用</span>' : '<span class="tag tag-inactive">禁用</span>'}</div></div>
+            <div class="form-group"><label>创建时间</label><div style="padding:8px;background:#f9fafb;border-radius:6px;">${k.created_at||'-'}</div></div>
+            <div class="form-group"><label>总请求数</label><div style="padding:8px;background:#f9fafb;border-radius:6px;">${k.total_requests||0}</div></div>
+        </div>
+        ${k.recent_requests?.length ? `
+        <h4 style="margin-bottom:10px;font-size:14px;">最近请求记录</h4>
+        <table style="font-size:12px;">
+            <thead><tr><th>端点</th><th>IP</th><th>时间</th></tr></thead>
+            <tbody>${k.recent_requests.slice(0,10).map(r => `<tr><td>${r.endpoint}</td><td>${r.ip_address||'-'}</td><td>${(r.requested_at||'').replace('T',' ').substring(0,19)}</td></tr>`).join('')}</tbody>
+        </table>` : ''}
+    `;
+    openModal('keyDetailModal');
+}
+
+async function refreshKey(id) {
+    if (!confirm('确定要刷新此 API Key？旧 Key 将立即失效！')) return;
+    const res = await apiPost(`/admin/keys/${id}/refresh`);
+    if (res.code === 0) {
+        alert(`Key 刷新成功！\n\n新 Key：${res.data.api_key}\n\n请立即保存。`);
+        loadApiKeys();
+    } else { alert(res.message); }
+}
+
+async function disableKey(id) {
+    if (!confirm('确定要禁用此 API Key？')) return;
+    const res = await fetch(API_BASE + `/admin/keys/${id}`, { method: 'DELETE', headers: adminHeaders() });
+    const json = await res.json();
+    if (json.code === 0) { loadApiKeys(); alert(json.message); } else { alert(json.message); }
+}
+
+// ========== History ==========
+async function loadHistory() {
+    try {
+        const res = await apiGet('/admin/collector/history?limit=100');
+        const items = res.data?.history || [];
+        const tbody = document.getElementById('historyBody');
+        if (!items.length) { tbody.innerHTML = '<tr><td colspan="5" class="empty-state"><div class="emoji">📭</div><p>暂无运行记录</p></td></tr>'; return; }
+        tbody.innerHTML = [...items].reverse().map(h => `
+            <tr>
+                <td><strong>${h.label || h.spider || '-'}</strong></td>
+                <td>${(h.started_at||'-').replace('T',' ').substring(0,19)}</td>
+                <td>${(h.finished_at||'-').replace('T',' ').substring(0,19)}</td>
+                <td><strong style="color:#10b981">${h.collected || 0} 条</strong></td>
+                <td>${statusToTag(h.status)}</td>
+            </tr>
+        `).join('');
+    } catch(e) { console.error(e); }
+}
+
+// ========== Modals ==========
+function openModal(id) { document.getElementById(id).classList.add('show'); }
+function closeModal(id) { document.getElementById(id).classList.remove('show'); }
+document.addEventListener('keydown', e => { if (e.key === 'Escape') document.querySelectorAll('.modal-overlay.show').forEach(m => m.classList.remove('show')); });
+
+// Init
+document.addEventListener('DOMContentLoaded', () => { loadDashboard(); });
+</script>
+</body>
+</html>

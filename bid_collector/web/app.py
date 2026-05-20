@@ -1,0 +1,315 @@
+from flask import Flask, jsonify, request, render_template, send_from_directory
+from flask_cors import CORS
+from bid_collector.db.mysql_helper import db_manager, init_database
+from bid_collector.config import ATTACHMENT_DIR
+from bid_collector.utils.regions import PROVINCES, CITIES
+from bid_collector.web.api_v1 import api_v1
+from bid_collector.web.admin import admin_bp
+from bid_collector.web.collector_api import collector_bp
+import os
+from loguru import logger
+
+app = Flask(__name__)
+
+CORS(app, resources={
+    r"/api/*": {
+        "origins": "*",
+        "methods": ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+        "allow_headers": ["Authorization", "X-Admin-Token", "Content-Type", "Accept"],
+        "expose_headers": ["X-RateLimit-Limit", "X-RateLimit-Remaining"],
+        "supports_credentials": True
+    }
+})
+
+app.register_blueprint(api_v1)
+app.register_blueprint(admin_bp)
+app.register_blueprint(collector_bp)
+
+
+@app.before_request
+def log_request():
+    logger.info(f"请求: {request.method} {request.path}")
+    logger.info(f"请求参数: {request.args}")
+
+
+try:
+    init_database()
+    logger.info("数据库初始化成功")
+except Exception as e:
+    logger.error(f"数据库初始化失败: {e}")
+
+
+@app.route("/")
+def index():
+    return render_template("index.html")
+
+
+@app.route("/admin")
+def admin_page():
+    return render_template("admin.html")
+
+
+@app.route("/api/bids", methods=["GET"])
+def get_bids():
+    try:
+        page = request.args.get("page", 1, type=int)
+        page_size = request.args.get("page_size", 20, type=int)
+        keyword = request.args.get("keyword", "").strip()
+        source = request.args.get("source", "").strip()
+        bid_type = request.args.get("bid_type", "").strip()
+        bidding_method = request.args.get("bidding_method", "").strip()
+        province = request.args.get("province", "").strip()
+        city = request.args.get("city", "").strip()
+        sort_by = request.args.get("sort_by", "publish_date")
+        sort_order = request.args.get("sort_order", "desc")
+
+        if page < 1:
+            page = 1
+        if page_size < 1 or page_size > 100:
+            page_size = 20
+
+        allowed_sorts = {"publish_date", "created_at", "id"}
+        if sort_by not in allowed_sorts:
+            sort_by = "publish_date"
+        if sort_order not in ("asc", "desc"):
+            sort_order = "desc"
+
+        conditions = []
+        params = []
+
+        if keyword:
+            conditions.append("(b.title LIKE %s OR b.buyer LIKE %s OR b.agent LIKE %s OR b.province LIKE %s OR b.city LIKE %s)")
+            kw = f"%{keyword}%"
+            params.extend([kw, kw, kw, kw, kw])
+
+        if source:
+            conditions.append("b.source = %s")
+            params.append(source)
+
+        if bid_type:
+            conditions.append("b.bid_type = %s")
+            params.append(bid_type)
+
+        if bidding_method:
+            conditions.append("b.bidding_method = %s")
+            params.append(bidding_method)
+
+        if province:
+            conditions.append("b.province = %s")
+            params.append(province)
+
+        if city:
+            conditions.append("b.city = %s")
+            params.append(city)
+
+        where_clause = ""
+        if conditions:
+            where_clause = "WHERE " + " AND ".join(conditions)
+
+        count_sql = f"SELECT COUNT(*) as total FROM bid_info b {where_clause}"
+        count_result = db_manager.query_one(count_sql, tuple(params) if params else None)
+        total = count_result["total"] if count_result else 0
+
+        offset = (page - 1) * page_size
+        data_sql = f"""
+            SELECT b.id, b.source, b.title, b.url, b.buyer, b.buyer_contact,
+                   b.agent, b.agent_contact, b.deadline, b.budget,
+                   b.publish_date, b.bidding_method, b.supervisor,
+                   b.notice_nature, b.bid_type, b.open_bid_time, b.created_at,
+                   b.province, b.city, b.parent_id, b.winner, b.win_amount,
+                   CASE WHEN b.transaction_result IS NOT NULL AND b.transaction_result != '' THEN 1 ELSE 0 END as has_result,
+                   CASE WHEN b.correction_content IS NOT NULL AND b.correction_content != '' THEN 1 ELSE 0 END as has_correction
+            FROM bid_info b
+            {where_clause}
+            ORDER BY b.{sort_by} {sort_order}
+            LIMIT %s OFFSET %s
+        """
+        data_params = list(params) + [page_size, offset]
+        rows = db_manager.query_all(data_sql, tuple(data_params))
+
+        for row in rows:
+            for key, value in row.items():
+                if hasattr(value, "isoformat"):
+                    row[key] = value.isoformat()
+
+        total_pages = (total + page_size - 1) // page_size
+
+        return jsonify({
+            "code": 0,
+            "data": {
+                "items": rows,
+                "total": total,
+                "page": page,
+                "page_size": page_size,
+                "total_pages": total_pages,
+            },
+        })
+    except Exception as e:
+        logger.error(f"get_bids错误: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@app.route("/api/bids/<int:bid_id>", methods=["GET"])
+def get_bid_detail(bid_id):
+    try:
+        row = db_manager.query_one("SELECT * FROM bid_info b WHERE b.id = %s", (bid_id,))
+        if not row:
+            return jsonify({"code": 1, "message": "未找到该记录"}), 404
+
+        for key, value in row.items():
+            if hasattr(value, "isoformat"):
+                row[key] = value.isoformat()
+
+        sections = db_manager.query_all(
+            "SELECT * FROM bid_section WHERE bid_id = %s ORDER BY id", (bid_id,)
+        )
+        for section in sections:
+            for key, value in section.items():
+                if hasattr(value, "isoformat"):
+                    section[key] = value.isoformat()
+
+        row["sections"] = sections
+
+        attachments = db_manager.query_all(
+            "SELECT id, file_name, original_url, local_path, file_size, file_type FROM bid_attachment WHERE bid_id = %s ORDER BY id",
+            (bid_id,),
+        )
+        for att in attachments:
+            for key, value in att.items():
+                if hasattr(value, "isoformat"):
+                    att[key] = value.isoformat()
+        row["attachments"] = attachments
+
+        if row.get("parent_id"):
+            parent = db_manager.query_one("SELECT id, title, bid_type FROM bid_info WHERE id = %s", (row["parent_id"],))
+            row["parent_bid"] = parent
+        else:
+            children = db_manager.query_all("SELECT id, title, bid_type, winner, win_amount FROM bid_info WHERE parent_id = %s", (bid_id,))
+            row["child_bids"] = children
+
+        return jsonify({"code": 0, "data": row})
+    except Exception as e:
+        logger.error(f"get_bid_detail错误: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@app.route("/api/filters", methods=["GET"])
+def get_filters():
+    try:
+        sources = db_manager.query_all(
+            "SELECT DISTINCT source FROM bid_info WHERE source IS NOT NULL ORDER BY source"
+        )
+        bid_types = db_manager.query_all(
+            "SELECT DISTINCT bid_type FROM bid_info WHERE bid_type IS NOT NULL AND bid_type != '' ORDER BY bid_type"
+        )
+        methods = db_manager.query_all(
+            "SELECT DISTINCT bidding_method FROM bid_info WHERE bidding_method IS NOT NULL AND bidding_method != '' ORDER BY bidding_method"
+        )
+        provinces = db_manager.query_all(
+            "SELECT DISTINCT province FROM bid_info WHERE province IS NOT NULL AND province != '' ORDER BY province"
+        )
+
+        return jsonify({
+            "code": 0,
+            "data": {
+                "sources": [r["source"] for r in sources],
+                "bid_types": [r["bid_type"] for r in bid_types],
+                "bidding_methods": [r["bidding_method"] for r in methods],
+                "provinces": [r["province"] for r in provinces],
+            },
+        })
+    except Exception as e:
+        logger.error(f"get_filters错误: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@app.route("/api/regions", methods=["GET"])
+def get_regions():
+    try:
+        provinces = [{"code": p["code"], "name": p["name"], "short_name": p["short_name"]} for p in PROVINCES]
+        cities = CITIES
+
+        return jsonify({
+            "code": 0,
+            "data": {
+                "provinces": provinces,
+                "cities": cities,
+            },
+        })
+    except Exception as e:
+        logger.error(f"get_regions错误: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@app.route("/api/stats", methods=["GET"])
+def get_stats():
+    try:
+        total = db_manager.query_one("SELECT COUNT(*) as cnt FROM bid_info")["cnt"]
+        today = db_manager.query_one(
+            "SELECT COUNT(*) as cnt FROM bid_info WHERE DATE(publish_date) = CURDATE()"
+        )["cnt"]
+        by_source = db_manager.query_all(
+            "SELECT source, COUNT(*) as cnt FROM bid_info GROUP BY source ORDER BY cnt DESC"
+        )
+        by_type = db_manager.query_all(
+            "SELECT bid_type, COUNT(*) as cnt FROM bid_info WHERE bid_type IS NOT NULL AND bid_type != '' GROUP BY bid_type ORDER BY cnt DESC"
+        )
+
+        for row in by_source + by_type:
+            for key, value in row.items():
+                if hasattr(value, "isoformat"):
+                    row[key] = value.isoformat()
+
+        return jsonify({
+            "code": 0,
+            "data": {
+                "total": total,
+                "today": today,
+                "by_source": by_source,
+                "by_type": by_type,
+            },
+        })
+    except Exception as e:
+        logger.error(f"get_stats错误: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+def create_app():
+    return app
+
+
+@app.route("/api/attachments/<int:att_id>/download", methods=["GET"])
+def download_attachment(att_id):
+    try:
+        att = db_manager.query_one("SELECT * FROM bid_attachment WHERE id = %s", (att_id,))
+        if not att:
+            return jsonify({"code": 1, "message": "附件不存在"}), 404
+
+        local_path = att.get("local_path")
+        if local_path:
+            full_path = os.path.join(ATTACHMENT_DIR, local_path)
+            if os.path.exists(full_path):
+                directory = os.path.dirname(full_path)
+                filename = os.path.basename(full_path)
+                return send_from_directory(directory, filename, as_attachment=True)
+
+        original_url = att.get("original_url")
+        if original_url:
+            return f'<html><head><meta charset="utf-8"><title>跳转下载</title></head><body style="display:flex;justify-content:center;align-items:center;height:100vh;font-family:sans-serif"><div style="text-align:center"><p>本地文件不可用，正在跳转到原始下载链接...</p><p><a href="{original_url}" style="color:#1a73e8;font-size:16px">如果没有自动跳转，请点击这里</a></p></div><script>window.location.href="{original_url}";</script></body></html>'
+
+        return jsonify({"code": 1, "message": "附件文件不存在且无原始链接"}), 404
+    except Exception as e:
+        logger.error(f"download_attachment错误: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+        return jsonify({"code": 1, "message": str(e)}), 500
