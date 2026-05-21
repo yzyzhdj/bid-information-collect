@@ -123,6 +123,13 @@
 
         .key-display { font-family: 'SF Mono', Monaco, monospace; font-size: 13px; background: var(--gray-50); padding: 8px 12px; border-radius: 6px; word-break: break-all; color: var(--primary); }
 
+        .key-result-box { position: relative; background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+        .key-result-value { font-family: 'SF Mono', Monaco, Consolas, monospace; font-size: 14px; color: var(--gray-900); word-break: break-all; line-height: 1.6; min-height: 24px; user-select: all; }
+        .key-result-value.hidden-key { filter: blur(5px); user-select: none; pointer-events: none; }
+        .key-result-actions { display: flex; gap: 8px; margin-top: 12px; }
+        .key-result-actions .btn { font-size: 12px; }
+        .key-result-tip { font-size: 12px; color: #dc2626; margin-top: 8px; font-weight: 500; }
+
         .empty-state { text-align: center; padding: 48px 20px; color: var(--gray-400); }
         .empty-state .emoji { font-size: 40px; margin-bottom: 12px; }
         .empty-state p { font-size: 14px; }
@@ -293,6 +300,26 @@
         <div class="modal-body" id="keyDetailContent"></div>
         <div class="modal-footer">
             <button class="btn btn-outline" onclick="closeModal('keyDetailModal')">关闭</button>
+        </div>
+    </div>
+</div>
+
+<!-- Key Result Modal -->
+<div class="modal-overlay" id="keyResultModal">
+    <div class="modal">
+        <div class="modal-header"><h3 id="keyResultTitle">API Key 创建成功</h3><button class="modal-close" onclick="closeModal('keyResultModal')">&times;</button></div>
+        <div class="modal-body">
+            <div class="key-result-box">
+                <div class="key-result-value" id="keyResultValue"></div>
+                <div class="key-result-actions">
+                    <button class="btn btn-primary btn-sm" onclick="copyKeyResult()">📋 复制 Key</button>
+                    <button class="btn btn-outline btn-sm" id="toggleKeyVisibility" onclick="toggleKeyVisibility()">👁 隐藏</button>
+                </div>
+                <div class="key-result-tip">⚠️ 请立即复制保存，关闭此窗口后将无法再次查看完整 Key</div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-outline" onclick="closeModal('keyResultModal')">我已保存，关闭</button>
         </div>
     </div>
 </div>
@@ -643,6 +670,56 @@ async function loadApiKeys() {
 }
 
 function showCreateKeyModal() { openModal('createKeyModal'); }
+
+let _currentKeyValue = '';
+let _keyVisible = true;
+
+function showKeyResult(title, keyValue) {
+    _currentKeyValue = keyValue;
+    _keyVisible = true;
+    document.getElementById('keyResultTitle').textContent = title;
+    document.getElementById('keyResultValue').textContent = keyValue;
+    document.getElementById('keyResultValue').classList.remove('hidden-key');
+    document.getElementById('toggleKeyVisibility').textContent = '👁 隐藏';
+    openModal('keyResultModal');
+}
+
+function copyKeyResult() {
+    if (!_currentKeyValue) return;
+    navigator.clipboard.writeText(_currentKeyValue).then(() => {
+        const btn = document.querySelector('.key-result-actions .btn-primary');
+        const orig = btn.textContent;
+        btn.textContent = '✅ 已复制';
+        setTimeout(() => { btn.textContent = orig; }, 2000);
+    }).catch(() => {
+        const el = document.getElementById('keyResultValue');
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        document.execCommand('copy');
+        sel.removeAllRanges();
+        const btn = document.querySelector('.key-result-actions .btn-primary');
+        const orig = btn.textContent;
+        btn.textContent = '✅ 已复制';
+        setTimeout(() => { btn.textContent = orig; }, 2000);
+    });
+}
+
+function toggleKeyVisibility() {
+    _keyVisible = !_keyVisible;
+    const el = document.getElementById('keyResultValue');
+    const btn = document.getElementById('toggleKeyVisibility');
+    if (_keyVisible) {
+        el.classList.remove('hidden-key');
+        btn.textContent = '👁 隐藏';
+    } else {
+        el.classList.add('hidden-key');
+        btn.textContent = '👁 显示';
+    }
+}
+
 async function createApiKey() {
     const name = document.getElementById('newKeyName').value.trim();
     if (!name) { alert('请输入名称'); return; }
@@ -655,7 +732,7 @@ async function createApiKey() {
     const res = await apiPost('/admin/keys', body);
     if (res.code === 0) {
         closeModal('createKeyModal');
-        alert(`API Key 创建成功！\n\n${res.data.api_key}\n\n请立即保存此 Key，关闭后将无法再次查看。`);
+        showKeyResult('API Key 创建成功', res.data.api_key);
         loadApiKeys();
     } else { alert(res.message); }
 }
@@ -688,7 +765,7 @@ async function refreshKey(id) {
     if (!confirm('确定要刷新此 API Key？旧 Key 将立即失效！')) return;
     const res = await apiPost(`/admin/keys/${id}/refresh`);
     if (res.code === 0) {
-        alert(`Key 刷新成功！\n\n新 Key：${res.data.api_key}\n\n请立即保存。`);
+        showKeyResult('API Key 刷新成功', res.data.api_key);
         loadApiKeys();
     } else { alert(res.message); }
 }
