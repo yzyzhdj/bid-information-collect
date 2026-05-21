@@ -100,6 +100,29 @@ CREATE TABLE IF NOT EXISTS api_request_logs (
     INDEX idx_requested_at (requested_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS admin_users (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    username VARCHAR(50) NOT NULL,
+    password_hash VARCHAR(64) NOT NULL,
+    display_name VARCHAR(100),
+    is_active TINYINT DEFAULT 1,
+    last_login_at DATETIME,
+    last_login_ip VARCHAR(45),
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME ON UPDATE CURRENT_TIMESTAMP,
+    UNIQUE KEY uk_username (username)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS admin_sessions (
+    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    token VARCHAR(64) NOT NULL,
+    username VARCHAR(50) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    expires_at DATETIME NOT NULL,
+    UNIQUE KEY uk_token (token),
+    KEY idx_expires_at (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 INSERT INTO api_keys (name, description, key_hash, key_prefix, rate_limit, expires_at) VALUES
 ('demo_key', '演示用API Key', '3a7f5d2e4b8c6a9d1f3e5c7b9a8d6f4e2c0a1b3d5f7h9j0k2l4m6n8p0q2s4u6w8y0', 'bid_demo_a1b2', 1000, NULL);
 

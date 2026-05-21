@@ -1,9 +1,10 @@
 # 招标信息数据服务 API 接口文档
 
 > **版本**: v1  
-> **基础地址**: `http://{host}:5000/api/v1`  
+> **基础地址**: `https://biaoxun.pandaorder.cn/api/v1`  
 > **数据格式**: JSON  
-> **字符编码**: UTF-8
+> **字符编码**: UTF-8  
+> **协议**: HTTPS
 
 ---
 
@@ -21,6 +22,7 @@
    - 5.5 [筛选选项](#55-筛选选项)
 6. [数据字段说明](#6-数据字段说明)
 7. [调用示例](#7-调用示例)
+8. [常见问题](#8-常见问题)
 
 ---
 
@@ -167,7 +169,7 @@ Authorization: Bearer {your_api_key}
 **请求**
 
 ```
-GET /api/v1/bids
+GET https://biaoxun.pandaorder.cn/api/v1/bids
 ```
 
 **请求参数**
@@ -187,6 +189,13 @@ GET /api/v1/bids
 | `publish_date_end` | string | 否 | - | 发布日期截止，格式 `YYYY-MM-DD` |
 | `sort_by` | string | 否 | publish_date | 排序字段，可选：`publish_date`、`created_at`、`id` |
 | `sort_order` | string | 否 | desc | 排序方向，可选：`asc`、`desc` |
+
+**请求示例**
+
+```
+GET https://biaoxun.pandaorder.cn/api/v1/bids?page=1&page_size=10&bid_type=交易公告&province=山东
+Authorization: Bearer {your_api_key}
+```
 
 **响应示例**
 
@@ -240,7 +249,7 @@ GET /api/v1/bids
 **请求**
 
 ```
-GET /api/v1/bids/{bid_id}
+GET https://biaoxun.pandaorder.cn/api/v1/bids/{bid_id}
 ```
 
 **路径参数**
@@ -248,6 +257,13 @@ GET /api/v1/bids/{bid_id}
 | 参数 | 类型 | 必填 | 说明 |
 |------|------|------|------|
 | `bid_id` | int | 是 | 招标信息ID |
+
+**请求示例**
+
+```
+GET https://biaoxun.pandaorder.cn/api/v1/bids/390
+Authorization: Bearer {your_api_key}
+```
 
 **响应示例**
 
@@ -349,6 +365,14 @@ GET /api/v1/bids/{bid_id}
 ]
 ```
 
+**附件下载**
+
+附件可通过以下地址下载：
+
+```
+GET https://biaoxun.pandaorder.cn/api/attachments/{attachment_id}/download
+```
+
 ---
 
 ### 5.3 招标信息搜索
@@ -358,7 +382,7 @@ GET /api/v1/bids/{bid_id}
 **请求**
 
 ```
-GET /api/v1/bids/search
+GET https://biaoxun.pandaorder.cn/api/v1/bids/search
 ```
 
 **请求参数**
@@ -368,6 +392,13 @@ GET /api/v1/bids/search
 | `keyword` | string | **是** | - | 搜索关键词 |
 | `page` | int | 否 | 1 | 页码 |
 | `page_size` | int | 否 | 20 | 每页条数，最大100 |
+
+**请求示例**
+
+```
+GET https://biaoxun.pandaorder.cn/api/v1/bids/search?keyword=医院&page=1&page_size=10
+Authorization: Bearer {your_api_key}
+```
 
 **响应示例**
 
@@ -418,12 +449,19 @@ GET /api/v1/bids/search
 **请求**
 
 ```
-GET /api/v1/stats
+GET https://biaoxun.pandaorder.cn/api/v1/stats
 ```
 
 **请求参数**
 
 无
+
+**请求示例**
+
+```
+GET https://biaoxun.pandaorder.cn/api/v1/stats
+Authorization: Bearer {your_api_key}
+```
 
 **响应示例**
 
@@ -463,12 +501,19 @@ GET /api/v1/stats
 **请求**
 
 ```
-GET /api/v1/filters
+GET https://biaoxun.pandaorder.cn/api/v1/filters
 ```
 
 **请求参数**
 
 无
+
+**请求示例**
+
+```
+GET https://biaoxun.pandaorder.cn/api/v1/filters
+Authorization: Bearer {your_api_key}
+```
 
 **响应示例**
 
@@ -521,6 +566,9 @@ GET /api/v1/filters
 | `winner` | string\|null | 中标供应商 |
 | `win_amount` | string\|null | 中标金额 |
 | `content` | string\|null | 公告正文（仅详情接口返回） |
+| `transaction_result` | string\|null | 成交公示（仅详情接口返回） |
+| `correction_content` | string\|null | 更正事项内容（仅详情接口返回） |
+| `open_bid_record` | string\|null | 开标记录（仅详情接口返回） |
 | `parent_id` | int\|null | 关联招标公告ID |
 | `created_at` | string | 采集时间（ISO 8601） |
 | `updated_at` | string | 更新时间（ISO 8601） |
@@ -559,28 +607,28 @@ GET /api/v1/filters
 
 ```bash
 # 招标列表
-curl -X GET "http://localhost:5000/api/v1/bids?page=1&page_size=10" \
-  -H "Authorization: Bearer bid_demo_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6"
+curl -X GET "https://biaoxun.pandaorder.cn/api/v1/bids?page=1&page_size=10" \
+  -H "Authorization: Bearer {your_api_key}"
 
 # 带筛选条件
-curl -X GET "http://localhost:5000/api/v1/bids?bid_type=交易结果&province=山东&page_size=5" \
-  -H "Authorization: Bearer bid_demo_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6"
+curl -X GET "https://biaoxun.pandaorder.cn/api/v1/bids?bid_type=交易结果&province=山东&page_size=5" \
+  -H "Authorization: Bearer {your_api_key}"
 
 # 招标详情
-curl -X GET "http://localhost:5000/api/v1/bids/390" \
-  -H "Authorization: Bearer bid_demo_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6"
+curl -X GET "https://biaoxun.pandaorder.cn/api/v1/bids/390" \
+  -H "Authorization: Bearer {your_api_key}"
 
 # 关键词搜索
-curl -X GET "http://localhost:5000/api/v1/bids/search?keyword=医院" \
-  -H "Authorization: Bearer bid_demo_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6"
+curl -X GET "https://biaoxun.pandaorder.cn/api/v1/bids/search?keyword=医院" \
+  -H "Authorization: Bearer {your_api_key}"
 
 # 数据统计
-curl -X GET "http://localhost:5000/api/v1/stats" \
-  -H "Authorization: Bearer bid_demo_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6"
+curl -X GET "https://biaoxun.pandaorder.cn/api/v1/stats" \
+  -H "Authorization: Bearer {your_api_key}"
 
 # 筛选选项
-curl -X GET "http://localhost:5000/api/v1/filters" \
-  -H "Authorization: Bearer bid_demo_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6"
+curl -X GET "https://biaoxun.pandaorder.cn/api/v1/filters" \
+  -H "Authorization: Bearer {your_api_key}"
 ```
 
 ### Python
@@ -588,8 +636,8 @@ curl -X GET "http://localhost:5000/api/v1/filters" \
 ```python
 import requests
 
-API_BASE = "http://localhost:5000/api/v1"
-API_KEY = "bid_demo_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6"
+API_BASE = "https://biaoxun.pandaorder.cn/api/v1"
+API_KEY = "{your_api_key}"
 
 headers = {"Authorization": f"Bearer {API_KEY}"}
 
@@ -625,8 +673,8 @@ print(f"总数: {stats['data']['total']}, 今日: {stats['data']['today']}")
 ### JavaScript
 
 ```javascript
-const API_BASE = "http://localhost:5000/api/v1";
-const API_KEY = "bid_demo_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6";
+const API_BASE = "https://biaoxun.pandaorder.cn/api/v1";
+const API_KEY = "{your_api_key}";
 
 const headers = { "Authorization": `Bearer ${API_KEY}` };
 
@@ -638,6 +686,15 @@ fetch(`${API_BASE}/bids?page=1&page_size=10&province=山东`, { headers })
         data.data.items.forEach(item => {
             console.log(`[${item.id}] ${item.title}`);
         });
+    });
+
+// 招标详情
+fetch(`${API_BASE}/bids/390`, { headers })
+    .then(res => res.json())
+    .then(data => {
+        console.log(data.data.title);
+        console.log(`标段数: ${data.data.sections.length}`);
+        console.log(`附件数: ${data.data.attachments.length}`);
     });
 
 // 关键词搜索
@@ -655,10 +712,10 @@ import java.net.http.*;
 import java.net.URI;
 
 HttpClient client = HttpClient.newHttpClient();
-String apiKey = "bid_demo_a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6";
+String apiKey = "{your_api_key}";
 
 HttpRequest request = HttpRequest.newBuilder()
-    .uri(URI.create("http://localhost:5000/api/v1/bids?page=1&page_size=10"))
+    .uri(URI.create("https://biaoxun.pandaorder.cn/api/v1/bids?page=1&page_size=10"))
     .header("Authorization", "Bearer " + apiKey)
     .GET()
     .build();
@@ -669,7 +726,7 @@ System.out.println(response.body());
 
 ---
 
-## 附录：常见问题
+## 8. 常见问题
 
 **Q: API Key 如何获取？**  
 A: 请联系管理员开通账号，管理员将通过后台为您创建 API Key。
@@ -681,10 +738,19 @@ A: 请联系管理员续期或重新签发新的 API Key。
 A: 请联系管理员调整您的 API Key 速率限制配额。
 
 **Q: 数据更新频率是怎样的？**  
-A: 系统每4小时自动采集一次全国公共资源交易平台等数据源的招标信息。
+A: 系统每4小时自动采集一次中国政府采购网、中国招标投标公共服务平台、全国公共资源交易平台等数据源的招标信息。
 
 **Q: 时间字段的格式是什么？**  
 A: 所有时间字段均采用 ISO 8601 格式，如 `2026-05-19T10:30:00`。
 
 **Q: 如何获取招标公告的完整正文？**  
-A: 列表接口不返回 `content` 字段，请通过详情接口 `/api/v1/bids/{id}` 获取完整公告正文。
+A: 列表接口不返回 `content` 字段，请通过详情接口 `GET /api/v1/bids/{id}` 获取完整公告正文、标段信息和附件列表。
+
+**Q: 数据来源有哪些？**  
+A: 目前支持以下三个国家级招标平台：
+- 中国政府采购网（CCGP）
+- 中国招标投标公共服务平台（CEB）
+- 全国公共资源交易平台（GGZY）
+
+**Q: 接口支持跨域请求吗？**  
+A: 是的，所有 `/api/*` 接口已配置 CORS，支持跨域访问。

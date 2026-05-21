@@ -6,8 +6,6 @@ from flask import request, jsonify, g
 from loguru import logger
 from bid_collector.db.mysql_helper import db_manager
 
-_admin_sessions = {}
-
 
 def generate_api_key(prefix="bid"):
     raw = f"{prefix}_{secrets.token_hex(24)}"
@@ -102,37 +100,68 @@ def authenticate_api_key(f):
     return decorated
 
 
+def _ensure_session_table():
+    try:
+        db_manager.execute("""
+            CREATE TABLE IF NOT EXISTS `admin_sessions` (
+                `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                `token` VARCHAR(64) NOT NULL,
+                `username` VARCHAR(50) NOT NULL,
+                `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                `expires_at` DATETIME NOT NULL,
+                PRIMARY KEY (`id`),
+                UNIQUE KEY `uk_token` (`token`),
+                KEY `idx_expires_at` (`expires_at`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            COMMENT='管理员会话表'
+        """)
+    except Exception as e:
+        logger.warning(f"创建admin_sessions表: {e}")
+
+
+_ensure_session_table()
+
+
 def _cleanup_sessions():
-    now = time.time()
-    expired = [k for k, v in _admin_sessions.items() if now - v["created_at"] > v["ttl"]]
-    for k in expired:
-        del _admin_sessions[k]
+    try:
+        db_manager.execute("DELETE FROM admin_sessions WHERE expires_at < NOW()")
+    except Exception as e:
+        logger.warning(f"清理过期会话: {e}")
 
 
 def create_admin_session(username, ttl=86400):
     _cleanup_sessions()
     token = secrets.token_hex(32)
-    _admin_sessions[token] = {
-        "username": username,
-        "created_at": time.time(),
-        "ttl": ttl,
-    }
+    try:
+        db_manager.execute(
+            "INSERT INTO admin_sessions (token, username, expires_at) VALUES (%s, %s, DATE_ADD(NOW(), INTERVAL %s SECOND))",
+            (token, username, ttl),
+        )
+    except Exception as e:
+        logger.error(f"创建管理员会话失败: {e}")
+        return None
     return token
 
 
 def validate_admin_session(token):
     _cleanup_sessions()
-    session = _admin_sessions.get(token)
-    if not session:
-        return None
-    if time.time() - session["created_at"] > session["ttl"]:
-        del _admin_sessions[token]
-        return None
-    return session
+    try:
+        row = db_manager.query_one(
+            "SELECT username, expires_at FROM admin_sessions WHERE token = %s AND expires_at > NOW()",
+            (token,),
+        )
+        if row:
+            return {"username": row["username"]}
+    except Exception as e:
+        logger.warning(f"验证管理员会话失败: {e}")
+    return None
 
 
 def destroy_admin_session(token):
-    _admin_sessions.pop(token, None)
+    try:
+        db_manager.execute("DELETE FROM admin_sessions WHERE token = %s", (token,))
+    except Exception as e:
+        logger.warning(f"销毁管理员会话失败: {e}")
 
 
 def require_admin_token(f):

@@ -1,0 +1,18 @@
+[Unit]
+Description=Bid Information Collector Service
+After=network.target mysql.service
+
+[Service]
+Type=notify
+User=www
+Group=www
+WorkingDirectory=/www/wwwroot/bid_collector_app
+EnvironmentFile=/www/wwwroot/bid_collector_app/.env
+ExecStart=/www/wwwroot/bid_collector_app/venv/bin/gunicorn -c gunicorn_config.py wsgi:app
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
