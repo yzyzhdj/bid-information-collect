@@ -228,6 +228,10 @@ class CcgpSpider(BaseSpider):
                     result["bidding_method"] = value
                 elif "同级财政" in label or "监督" in label:
                     result["supervisor"] = value
+                elif "项目编号" in label or "采购项目编号" in label:
+                    result["project_number"] = value
+                elif "招标文件编号" in label or "招标编号" in label or "采购编号" in label:
+                    result["tender_number"] = value
         return result
 
     def _extract_from_text(self, text):
@@ -302,6 +306,28 @@ class CcgpSpider(BaseSpider):
             m = re.search(r"(?:监督部门|监管部门|同级财政)[名称]*[：:]\s*([^\s,，。；;\n]+)", text)
             if m:
                 result["supervisor"] = m.group(1).strip()
+
+        if not result.get("project_number"):
+            patterns = [
+                r"(?:项目编号|采购项目编号)[：:]\s*([A-Z0-9\-_/（）\(\)]{5,50})",
+                r"(?:项目编号)[：:]*\s*\n?\s*([A-Z0-9\-_/（）\(\)]{5,50})",
+            ]
+            for pat in patterns:
+                m = re.search(pat, text)
+                if m:
+                    result["project_number"] = m.group(1).strip()
+                    break
+
+        if not result.get("tender_number"):
+            patterns = [
+                r"(?:招标文件编号|招标编号|采购编号)[：:]\s*([A-Z0-9\-_/（）\(\)]{3,50})",
+                r"(?:招标文件编号|招标编号)[：:]*\s*\n?\s*([A-Z0-9\-_/（）\(\)]{3,50})",
+            ]
+            for pat in patterns:
+                m = re.search(pat, text)
+                if m:
+                    result["tender_number"] = m.group(1).strip()
+                    break
 
         if result.get("notice_nature") == "正常公告" or not result.get("notice_nature"):
             if "竞争性磋商" in text[:300]:

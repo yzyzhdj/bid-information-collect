@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS bid_info (
     parent_id BIGINT UNSIGNED,
     winner VARCHAR(300),
     win_amount VARCHAR(200),
+    project_number VARCHAR(100) COMMENT '项目编号',
+    tender_number VARCHAR(100) COMMENT '招标文件编号',
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME ON UPDATE CURRENT_TIMESTAMP,
     INDEX idx_source (source),

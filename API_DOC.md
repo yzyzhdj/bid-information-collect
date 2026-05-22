@@ -224,6 +224,8 @@ Authorization: Bearer {your_api_key}
                 "city": null,
                 "winner": null,
                 "win_amount": null,
+                "project_number": "LYCG-2026-0123",
+                "tender_number": "JZZX-2026-0456",
                 "created_at": "2026-05-18T23:51:25",
                 "updated_at": "2026-05-18T23:51:25"
             }
@@ -293,6 +295,8 @@ Authorization: Bearer {your_api_key}
         "parent_id": 389,
         "winner": null,
         "win_amount": null,
+        "project_number": "LYCG-2026-0123",
+        "tender_number": "JZZX-2026-0456",
         "created_at": "2026-05-18T23:51:25",
         "updated_at": "2026-05-18T23:51:25",
         "sections": [],
@@ -430,6 +434,8 @@ Authorization: Bearer {your_api_key}
                 "city": null,
                 "winner": null,
                 "win_amount": null,
+                "project_number": "JJHCG-2026-0089",
+                "tender_number": "HYZX-2026-0234",
                 "created_at": "2026-05-19T00:53:23"
             }
         ],
@@ -566,6 +572,8 @@ Authorization: Bearer {your_api_key}
 | `city` | string\|null | 城市 |
 | `winner` | string\|null | 中标供应商 |
 | `win_amount` | string\|null | 中标金额 |
+| `project_number` | string\|null | 项目编号 |
+| `tender_number` | string\|null | 招标文件编号 |
 | `content` | string\|null | 公告正文（仅详情接口返回） |
 | `transaction_result` | string\|null | 成交公示（仅详情接口返回） |
 | `correction_content` | string\|null | 更正事项内容（仅详情接口返回） |
