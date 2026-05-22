@@ -1,11 +1,12 @@
 import hashlib
 import os
+import random
 import re
 import time
 import requests
 from abc import ABC, abstractmethod
 from loguru import logger
-from bid_collector.config import HEADERS, REQUEST_DELAY, REQUEST_TIMEOUT, MAX_RETRIES, ATTACHMENT_DIR, ATTACHMENT_EXTENSIONS
+from bid_collector.config import HEADERS, REQUEST_DELAY, REQUEST_TIMEOUT, MAX_RETRIES, ATTACHMENT_DIR, ATTACHMENT_EXTENSIONS, get_random_user_agent
 from bid_collector.db.mysql_helper import db_manager
 
 
@@ -78,8 +79,14 @@ class BaseSpider(ABC):
     def __init__(self, name):
         self.name = name
         self.session = requests.Session()
-        self.session.headers.update(HEADERS)
+        self._update_session_headers()
         self.stop_check = None
+
+    def _update_session_headers(self):
+        headers = HEADERS.copy()
+        headers["User-Agent"] = get_random_user_agent()
+        headers["Referer"] = f"https://www.ccgp.gov.cn/"
+        self.session.headers.update(headers)
 
     def _should_stop(self):
         if self.stop_check and self.stop_check():
@@ -105,6 +112,11 @@ class BaseSpider(ABC):
     def request(self, url, method="GET", params=None, data=None, encoding=None, verify=True):
         for attempt in range(MAX_RETRIES):
             try:
+                self._update_session_headers()
+                
+                delay = REQUEST_DELAY + random.uniform(0, 2)
+                time.sleep(delay)
+
                 if method == "GET":
                     resp = self.session.get(
                         url, params=params, timeout=REQUEST_TIMEOUT, verify=verify
@@ -113,6 +125,14 @@ class BaseSpider(ABC):
                     resp = self.session.post(
                         url, data=data, timeout=REQUEST_TIMEOUT, verify=verify
                     )
+                
+                if resp.status_code == 403:
+                    logger.warning(
+                        f"[{self.name}] 403 Forbidden, 尝试更换请求头并重试...")
+                    self._update_session_headers()
+                    time.sleep(5 + random.uniform(0, 5))
+                    continue
+
                 if encoding:
                     resp.encoding = encoding
                 else:
@@ -124,7 +144,10 @@ class BaseSpider(ABC):
                     f"[{self.name}] 请求失败(第{attempt + 1}次): {url}, 错误: {e}"
                 )
                 if attempt < MAX_RETRIES - 1:
-                    time.sleep(REQUEST_DELAY * (attempt + 1))
+                    backoff_delay = REQUEST_DELAY * (2 ** attempt) + random.uniform(0, 3)
+                    logger.info(f"[{self.name}] 等待 {backoff_delay:.1f} 秒后重试...")
+                    time.sleep(backoff_delay)
+        logger.error(f"[{self.name}] 请求失败({MAX_RETRIES}次后放弃): {url}")
         return None
 
     @staticmethod
