@@ -162,7 +162,16 @@ def get_bid_detail(bid_id):
             "SELECT id, file_name, original_url, file_size, file_type FROM bid_attachment WHERE bid_id = %s ORDER BY id",
             (bid_id,),
         )
-        row["attachments"] = [_serialize_row(a) for a in attachments]
+        host = request.host
+        if request.headers.get('X-Forwarded-Proto') == 'https' or request.is_secure:
+            scheme = 'https'
+        else:
+            scheme = 'http'
+        row["attachments"] = []
+        for a in attachments:
+            _serialize_row(a)
+            a["download_url"] = f"{scheme}://{host}/api/attachments/{a['id']}/download"
+            row["attachments"].append(a)
 
         if row.get("parent_id"):
             parent = db_manager.query_one(
