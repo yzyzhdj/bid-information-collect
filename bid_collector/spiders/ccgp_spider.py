@@ -608,6 +608,7 @@ class CcgpSpider(BaseSpider):
         return attachments
 
     def run(self, max_pages=5, **kwargs):
+        self._warm_up("https://www.ccgp.gov.cn/")
         total_saved = 0
         categories = kwargs.get("categories", list(self.LIST_URLS.keys()))
         for category in categories:

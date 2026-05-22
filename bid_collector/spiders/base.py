@@ -3,11 +3,17 @@ import os
 import random
 import re
 import time
-import requests
 from abc import ABC, abstractmethod
 from loguru import logger
 from bid_collector.config import HEADERS, REQUEST_DELAY, REQUEST_TIMEOUT, MAX_RETRIES, ATTACHMENT_DIR, ATTACHMENT_EXTENSIONS, get_random_user_agent
 from bid_collector.db.mysql_helper import db_manager
+
+try:
+    from curl_cffi.requests import Session as CffiSession
+    HAS_CURL_CFFI = True
+except ImportError:
+    import requests
+    HAS_CURL_CFFI = False
 
 
 def clean_content(soup_or_element):
@@ -60,7 +66,7 @@ BID_INFO_FIELDS = [
     "bidding_method", "supervisor", "notice_nature", "bid_type",
     "open_bid_time", "province", "city", "content", "transaction_result",
     "correction_content", "open_bid_record", "url_hash", "parent_id",
-    "winner", "win_amount",
+    "winner", "win_amount", "project_number", "tender_number",
 ]
 
 BID_SECTION_FIELDS = [
@@ -74,19 +80,41 @@ BID_ATTACHMENT_FIELDS = [
     "file_size", "file_type",
 ]
 
+BROWSER_IMPERSONATE = "chrome124"
+
 
 class BaseSpider(ABC):
     def __init__(self, name):
         self.name = name
-        self.session = requests.Session()
-        self._update_session_headers()
         self.stop_check = None
+        self._warmed_up = False
+        if HAS_CURL_CFFI:
+            self.session = CffiSession(impersonate=BROWSER_IMPERSONATE)
+            logger.info(f"[{self.name}] 使用 curl_cffi (impersonate={BROWSER_IMPERSONATE})")
+        else:
+            import requests
+            self.session = requests.Session()
+            logger.warning(f"[{self.name}] curl_cffi 未安装，使用 requests（可能被反爬拦截）")
+        self._update_session_headers()
 
     def _update_session_headers(self):
         headers = HEADERS.copy()
         headers["User-Agent"] = get_random_user_agent()
-        headers["Referer"] = f"https://www.ccgp.gov.cn/"
         self.session.headers.update(headers)
+
+    def _warm_up(self, base_url):
+        if self._warmed_up:
+            return
+        try:
+            logger.info(f"[{self.name}] 预热: 访问 {base_url} 获取Cookie...")
+            resp = self.session.get(base_url, timeout=REQUEST_TIMEOUT)
+            if hasattr(resp, 'status_code') and resp.status_code == 200:
+                self._warmed_up = True
+                logger.info(f"[{self.name}] 预热成功，获取Cookie")
+            else:
+                logger.warning(f"[{self.name}] 预热返回状态码: {getattr(resp, 'status_code', 'unknown')}")
+        except Exception as e:
+            logger.warning(f"[{self.name}] 预热失败: {e}")
 
     def _should_stop(self):
         if self.stop_check and self.stop_check():
@@ -113,33 +141,53 @@ class BaseSpider(ABC):
         for attempt in range(MAX_RETRIES):
             try:
                 self._update_session_headers()
-                
-                delay = REQUEST_DELAY + random.uniform(0, 2)
+
+                delay = REQUEST_DELAY + random.uniform(0.5, 2.5)
                 time.sleep(delay)
 
-                if method == "GET":
-                    resp = self.session.get(
-                        url, params=params, timeout=REQUEST_TIMEOUT, verify=verify
+                if HAS_CURL_CFFI:
+                    resp = self.session.request(
+                        method=method,
+                        url=url,
+                        params=params,
+                        data=data,
+                        timeout=REQUEST_TIMEOUT,
+                        verify=verify,
+                        allow_redirects=True,
                     )
                 else:
-                    resp = self.session.post(
-                        url, data=data, timeout=REQUEST_TIMEOUT, verify=verify
-                    )
-                
+                    if method == "GET":
+                        resp = self.session.get(
+                            url, params=params, timeout=REQUEST_TIMEOUT, verify=verify
+                        )
+                    else:
+                        resp = self.session.post(
+                            url, data=data, timeout=REQUEST_TIMEOUT, verify=verify
+                        )
+
                 if resp.status_code == 403:
                     logger.warning(
-                        f"[{self.name}] 403 Forbidden, 尝试更换请求头并重试...")
-                    self._update_session_headers()
-                    time.sleep(5 + random.uniform(0, 5))
+                        f"[{self.name}] 403 Forbidden (第{attempt + 1}次), URL: {url}"
+                    )
+                    if attempt < MAX_RETRIES - 1:
+                        wait = 8 + random.uniform(0, 8)
+                        logger.info(f"[{self.name}] 等待 {wait:.1f} 秒后重试...")
+                        time.sleep(wait)
+                        self._warmed_up = False
+                    continue
+
+                if resp.status_code == 429:
+                    logger.warning(f"[{self.name}] 429 Too Many Requests, 等待后重试...")
+                    time.sleep(30 + random.uniform(0, 10))
                     continue
 
                 if encoding:
                     resp.encoding = encoding
                 else:
-                    resp.encoding = resp.apparent_encoding
+                    resp.encoding = getattr(resp, 'apparent_encoding', 'utf-8') or 'utf-8'
                 resp.raise_for_status()
                 return resp.text
-            except requests.RequestException as e:
+            except Exception as e:
                 logger.warning(
                     f"[{self.name}] 请求失败(第{attempt + 1}次): {url}, 错误: {e}"
                 )
@@ -262,7 +310,6 @@ class BaseSpider(ABC):
         winner = None
         win_amount = None
 
-        # 方法1：从表格中提取中标候选人（如"投标人名称"列）
         lines = text.split('\n')
         in_candidate_table = False
         for line in lines:
@@ -287,7 +334,6 @@ class BaseSpider(ABC):
             elif in_candidate_table and '【' in line:
                 in_candidate_table = False
 
-        # 方法2：从纯文本中提取
         if not winner:
             m = re.search(r"(?:第一中标候选人|中标候选人)[：:]*\s*([^\s,，。；;\n（(（]+(?:公司|集团|有限|部|院|所|处|中心)[^\s,，。；;\n）)）]*)", text)
             if m:
@@ -372,9 +418,14 @@ class BaseSpider(ABC):
 
             for attempt in range(2):
                 try:
-                    resp = self.session.get(
-                        original_url, timeout=30, stream=True, verify=False
-                    )
+                    if HAS_CURL_CFFI:
+                        resp = self.session.get(
+                            original_url, timeout=30, allow_redirects=True
+                        )
+                    else:
+                        resp = self.session.get(
+                            original_url, timeout=30, stream=True, verify=False
+                        )
                     resp.raise_for_status()
                     content_type = resp.headers.get("Content-Type", "")
                     if not file_type:
@@ -389,9 +440,9 @@ class BaseSpider(ABC):
                         else:
                             file_type = "unknown"
 
+                    content = resp.content
                     with open(local_path, "wb") as f:
-                        for chunk in resp.iter_content(chunk_size=8192):
-                            f.write(chunk)
+                        f.write(content)
                     file_size = os.path.getsize(local_path)
                     local_rel_path = os.path.relpath(local_path, ATTACHMENT_DIR).replace("\\", "/")
                     download_ok = True
