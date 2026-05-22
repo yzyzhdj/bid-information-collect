@@ -101,7 +101,7 @@ def list_bids():
 
         offset = (page - 1) * page_size
         data_sql = f"""
-            SELECT b.id, b.source, b.title, b.url, b.buyer, b.buyer_contact,
+            SELECT b.id, b.title, b.buyer, b.buyer_contact,
                    b.agent, b.agent_contact, b.deadline, b.budget,
                    b.publish_date, b.bidding_method, b.supervisor,
                    b.notice_nature, b.bid_type, b.open_bid_time,
@@ -149,6 +149,9 @@ def get_bid_detail(bid_id):
             return jsonify({"code": 404, "message": "未找到该招标信息"}), 404
 
         _serialize_row(row)
+        
+        row.pop('url', None)
+        row.pop('source', None)
 
         sections = db_manager.query_all(
             "SELECT * FROM bid_section WHERE bid_id = %s ORDER BY id", (bid_id,)
@@ -209,7 +212,7 @@ def search_bids():
 
         offset = (page - 1) * page_size
         data_sql = """
-            SELECT b.id, b.source, b.title, b.url, b.buyer, b.buyer_contact,
+            SELECT b.id, b.title, b.buyer, b.buyer_contact,
                    b.agent, b.agent_contact, b.deadline, b.budget,
                    b.publish_date, b.bidding_method, b.bid_type,
                    b.province, b.city, b.winner, b.win_amount, b.created_at
