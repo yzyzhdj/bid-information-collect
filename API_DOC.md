@@ -207,7 +207,9 @@ Authorization: Bearer {your_api_key}
         "items": [
             {
                 "id": 390,
+                "source": "全国公共资源交易平台",
                 "title": "河东区八湖镇污水处理厂及配套管网工程（一期）中标结果公示",
+                "url": "https://www.ggzy.gov.cn/information/deal/html/...",
                 "buyer": null,
                 "buyer_contact": "0539-8083508",
                 "agent": "金中证项目管理有限公司",
@@ -224,8 +226,6 @@ Authorization: Bearer {your_api_key}
                 "city": null,
                 "winner": null,
                 "win_amount": null,
-                "project_number": "LYCG-2026-0123",
-                "tender_number": "JZZX-2026-0456",
                 "created_at": "2026-05-18T23:51:25",
                 "updated_at": "2026-05-18T23:51:25"
             }
@@ -273,7 +273,9 @@ Authorization: Bearer {your_api_key}
     "message": "success",
     "data": {
         "id": 390,
+        "source": "全国公共资源交易平台",
         "title": "河东区八湖镇污水处理厂及配套管网工程（一期）中标结果公示",
+        "url": "https://www.ggzy.gov.cn/information/deal/html/...",
         "buyer": null,
         "buyer_contact": "0539-8083508",
         "agent": "金中证项目管理有限公司",
@@ -295,8 +297,7 @@ Authorization: Bearer {your_api_key}
         "parent_id": 389,
         "winner": null,
         "win_amount": null,
-        "project_number": "LYCG-2026-0123",
-        "tender_number": "JZZX-2026-0456",
+        "url_hash": "d14bbceac7492041ce0cacec63970d6d...",
         "created_at": "2026-05-18T23:51:25",
         "updated_at": "2026-05-18T23:51:25",
         "sections": [],
@@ -359,24 +360,14 @@ Authorization: Bearer {your_api_key}
         "file_name": "招标文件.pdf",
         "original_url": "https://www.ggzy.gov.cn/download/...",
         "file_size": 2048576,
-        "file_type": ".pdf",
-        "download_url": "https://biaoxun.pandaorder.cn/api/attachments/1/download"
+        "file_type": ".pdf"
     }
 ]
 ```
 
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `id` | int | 附件唯一标识 |
-| `file_name` | string | 文件名 |
-| `original_url` | string\|null | 原始下载链接 |
-| `file_size` | int\|null | 文件大小（字节） |
-| `file_type` | string\|null | 文件扩展名 |
-| `download_url` | string | 完整下载地址，可直接用于下载 |
-
 **附件下载**
 
-附件可通过 `download_url` 字段直接访问下载：
+附件可通过以下地址下载：
 
 ```
 GET https://biaoxun.pandaorder.cn/api/attachments/{attachment_id}/download
@@ -420,7 +411,9 @@ Authorization: Bearer {your_api_key}
         "items": [
             {
                 "id": 649,
+                "source": "全国公共资源交易平台",
                 "title": "九江市妇幼保健院母婴护理中心机动育婴服务外包采购项目公开招标公告",
+                "url": "https://www.ggzy.gov.cn/information/deal/html/...",
                 "buyer": "九江市妇幼保健院",
                 "buyer_contact": "0792-8392842",
                 "agent": "九江市海一咨询有限公司",
@@ -434,8 +427,6 @@ Authorization: Bearer {your_api_key}
                 "city": null,
                 "winner": null,
                 "win_amount": null,
-                "project_number": "JJHCG-2026-0089",
-                "tender_number": "HYZX-2026-0234",
                 "created_at": "2026-05-19T00:53:23"
             }
         ],
@@ -555,7 +546,9 @@ Authorization: Bearer {your_api_key}
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `id` | int | 唯一标识 |
+| `source` | string | 数据来源平台 |
 | `title` | string | 公告标题 |
+| `url` | string | 原始链接 |
 | `buyer` | string\|null | 采购单位 |
 | `buyer_contact` | string\|null | 采购联系人/电话 |
 | `agent` | string\|null | 招标代理机构 |
@@ -572,8 +565,6 @@ Authorization: Bearer {your_api_key}
 | `city` | string\|null | 城市 |
 | `winner` | string\|null | 中标供应商 |
 | `win_amount` | string\|null | 中标金额 |
-| `project_number` | string\|null | 项目编号 |
-| `tender_number` | string\|null | 招标文件编号 |
 | `content` | string\|null | 公告正文（仅详情接口返回） |
 | `transaction_result` | string\|null | 成交公示（仅详情接口返回） |
 | `correction_content` | string\|null | 更正事项内容（仅详情接口返回） |
@@ -607,7 +598,6 @@ Authorization: Bearer {your_api_key}
 | `original_url` | string\|null | 原始下载链接 |
 | `file_size` | int\|null | 文件大小（字节） |
 | `file_type` | string\|null | 文件扩展名 |
-| `download_url` | string | 完整下载地址，可直接用于下载 |
 
 ---
 

@@ -135,6 +135,7 @@ def init_database():
                     `open_bid_time` VARCHAR(200) DEFAULT NULL COMMENT '开标时间',
                     `province` VARCHAR(50) DEFAULT NULL COMMENT '省份',
                     `city` VARCHAR(100) DEFAULT NULL COMMENT '城市',
+                    `project_number` VARCHAR(200) DEFAULT NULL COMMENT '项目编号',
                     `content` LONGTEXT DEFAULT NULL COMMENT '公告内容',
                     `transaction_result` LONGTEXT DEFAULT NULL COMMENT '成交公示',
                     `url_hash` VARCHAR(64) NOT NULL COMMENT 'URL哈希(去重)',
@@ -205,6 +206,12 @@ def init_database():
                 cursor.execute("ALTER TABLE bid_info ADD COLUMN `win_amount` VARCHAR(200) DEFAULT NULL COMMENT '中标金额' AFTER `winner`")
                 conn.commit()
                 logger.info("已添加 winner, win_amount 字段")
+
+            cursor.execute("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'bid_info' AND COLUMN_NAME = 'project_number'", (MYSQL_DATABASE,))
+            if not cursor.fetchone():
+                cursor.execute("ALTER TABLE bid_info ADD COLUMN `project_number` VARCHAR(200) DEFAULT NULL COMMENT '项目编号' AFTER `city`")
+                conn.commit()
+                logger.info("已添加 project_number 字段")
 
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS `api_keys` (

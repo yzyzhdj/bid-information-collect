@@ -101,12 +101,11 @@ def list_bids():
 
         offset = (page - 1) * page_size
         data_sql = f"""
-            SELECT b.id, b.title, b.buyer, b.buyer_contact,
+            SELECT b.id, b.title, b.project_number, b.buyer, b.buyer_contact,
                    b.agent, b.agent_contact, b.deadline, b.budget,
                    b.publish_date, b.bidding_method, b.supervisor,
                    b.notice_nature, b.bid_type, b.open_bid_time,
                    b.province, b.city, b.winner, b.win_amount,
-                   b.project_number, b.tender_number,
                    b.created_at, b.updated_at
             FROM bid_info b
             {where_clause}
@@ -222,11 +221,10 @@ def search_bids():
 
         offset = (page - 1) * page_size
         data_sql = """
-            SELECT b.id, b.title, b.buyer, b.buyer_contact,
+            SELECT b.id, b.title, b.project_number, b.buyer, b.buyer_contact,
                    b.agent, b.agent_contact, b.deadline, b.budget,
                    b.publish_date, b.bidding_method, b.bid_type,
-                   b.province, b.city, b.winner, b.win_amount,
-                   b.project_number, b.tender_number, b.created_at
+                   b.province, b.city, b.winner, b.win_amount, b.created_at
             FROM bid_info b
             WHERE b.title LIKE %s OR b.buyer LIKE %s OR b.agent LIKE %s
                OR b.content LIKE %s OR b.province LIKE %s OR b.city LIKE %s
