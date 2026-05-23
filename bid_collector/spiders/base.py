@@ -347,17 +347,23 @@ class BaseSpider(ABC):
                 local_path = f"{base}_{counter}{ext_part}"
                 counter += 1
 
-            for attempt in range(2):
+            for attempt in range(3):
                 try:
-                    headers = {}
                     if "download.ccgp.gov.cn" in original_url:
-                        headers = {
+                        download_url = original_url.replace("http://download.ccgp.gov.cn", "https://oss.ccgp.gov.cn")
+                        ccgp_headers = {
                             "Referer": "http://www.ccgp.gov.cn/",
                             "Origin": "http://www.ccgp.gov.cn",
+                            "Accept": "*/*",
+                            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
                         }
-                    resp = self.session.get(
-                        original_url, timeout=30, stream=True, verify=False, headers=headers
-                    )
+                        resp = self.session.get(
+                            download_url, timeout=30, stream=True, verify=False, headers=ccgp_headers
+                        )
+                    else:
+                        resp = self.session.get(
+                            original_url, timeout=30, stream=True, verify=False
+                        )
                     resp.raise_for_status()
                     content_type = resp.headers.get("Content-Type", "")
                     if not file_type:
