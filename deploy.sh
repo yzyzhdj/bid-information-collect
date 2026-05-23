@@ -1,0 +1,286 @@
+#!/bin/bash
+# ==============================================================================
+# 招标信息采集系统 - 部署脚本
+# 版本: 1.0.0
+# 用途: 自动化部署/更新系统
+# ==============================================================================
+
+# 颜色定义
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m' # No Color
+
+# 配置参数
+APP_NAME="bid-collector"
+PROJECT_DIR="/opt/bid_collector"
+GIT_REPO="https://github.com/your-repo/bid_collector.git"  # 替换为实际仓库地址
+VENV_DIR="$PROJECT_DIR/venv"
+REQUIREMENTS_FILE="$PROJECT_DIR/bid_collector/requirements.txt"
+LOG_FILE="/var/log/${APP_NAME}_deploy.log"
+PID_FILE="/var/run/${APP_NAME}.pid"
+
+# 服务管理命令
+SERVICE_NAME="bid-collector"
+
+# 日志函数
+log() {
+    echo "[$(date '+%Y-%m-%d %H:%M:%S')] $1" | tee -a "$LOG_FILE"
+}
+
+# 成功消息
+success() {
+    echo -e "${GREEN}[SUCCESS] $1${NC}" | tee -a "$LOG_FILE"
+}
+
+# 错误消息
+error() {
+    echo -e "${RED}[ERROR] $1${NC}" | tee -a "$LOG_FILE"
+}
+
+# 警告消息
+warning() {
+    echo -e "${YELLOW}[WARNING] $1${NC}" | tee -a "$LOG_FILE"
+}
+
+# 信息消息
+info() {
+    echo -e "${BLUE}[INFO] $1${NC}" | tee -a "$LOG_FILE"
+}
+
+# 检查命令是否存在
+check_command() {
+    if ! command -v "$1" &> /dev/null; then
+        error "命令 $1 未找到，请先安装"
+        exit 1
+    fi
+}
+
+# 检查是否为 root 用户
+check_root() {
+    if [ "$(id -u)" -ne 0 ]; then
+        error "请使用 root 用户运行此脚本"
+        exit 1
+    fi
+}
+
+# 初始化项目目录
+init_project() {
+    info "初始化项目目录..."
+    if [ ! -d "$PROJECT_DIR" ]; then
+        info "创建项目目录: $PROJECT_DIR"
+        mkdir -p "$PROJECT_DIR"
+    fi
+    
+    if [ ! -d "$(dirname $LOG_FILE)" ]; then
+        mkdir -p "$(dirname $LOG_FILE)"
+    fi
+}
+
+# 拉取代码
+pull_code() {
+    info "拉取最新代码..."
+    
+    cd "$PROJECT_DIR"
+    
+    if [ ! -d ".git" ]; then
+        info "首次部署，克隆仓库..."
+        git clone "$GIT_REPO" .
+        if [ $? -ne 0 ]; then
+            error "克隆仓库失败"
+            exit 1
+        fi
+    else
+        info "更新现有代码..."
+        git stash
+        git pull origin master
+        if [ $? -ne 0 ]; then
+            error "拉取代码失败"
+            exit 1
+        fi
+        git stash pop
+    fi
+    
+    success "代码拉取完成"
+}
+
+# 安装依赖
+install_dependencies() {
+    info "安装/更新依赖..."
+    
+    # 检查虚拟环境
+    if [ ! -d "$VENV_DIR" ]; then
+        info "创建虚拟环境..."
+        python3 -m venv "$VENV_DIR"
+    fi
+    
+    # 激活虚拟环境并安装依赖
+    source "$VENV_DIR/bin/activate"
+    pip install --upgrade pip
+    
+    if [ -f "$REQUIREMENTS_FILE" ]; then
+        pip install -r "$REQUIREMENTS_FILE"
+        if [ $? -ne 0 ]; then
+            error "安装依赖失败"
+            exit 1
+        fi
+    else
+        warning "未找到 requirements.txt，跳过依赖安装"
+    fi
+    
+    deactivate
+    success "依赖安装完成"
+}
+
+# 创建/更新 systemd 服务
+setup_systemd() {
+    info "配置 systemd 服务..."
+    
+    SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
+    
+    cat > "$SERVICE_FILE" << EOF
+[Unit]
+Description=招标信息采集系统
+After=network.target mysqld.service
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=$PROJECT_DIR
+Environment="PATH=$VENV_DIR/bin:/usr/local/bin:/usr/bin"
+ExecStart=$VENV_DIR/bin/python $PROJECT_DIR/bid_collector/web/app.py
+Restart=always
+RestartSec=5
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    
+    systemctl daemon-reload
+    success "systemd 服务配置完成"
+}
+
+# 停止服务
+stop_service() {
+    info "停止服务..."
+    
+    if systemctl is-active --quiet "$SERVICE_NAME"; then
+        systemctl stop "$SERVICE_NAME"
+        if [ $? -ne 0 ]; then
+            warning "停止服务时出现问题"
+        fi
+    else
+        info "服务未运行"
+    fi
+    
+    sleep 2
+}
+
+# 启动服务
+start_service() {
+    info "启动服务..."
+    
+    systemctl start "$SERVICE_NAME"
+    if [ $? -ne 0 ]; then
+        error "启动服务失败"
+        exit 1
+    fi
+    
+    # 等待服务启动
+    sleep 3
+    
+    if systemctl is-active --quiet "$SERVICE_NAME"; then
+        success "服务启动成功"
+        info "查看服务状态:"
+        systemctl status "$SERVICE_NAME"
+    else
+        error "服务启动失败，查看日志:"
+        journalctl -u "$SERVICE_NAME" -n 20
+        exit 1
+    fi
+}
+
+# 检查服务状态
+check_status() {
+    info "检查服务状态..."
+    systemctl status "$SERVICE_NAME"
+}
+
+# 显示帮助
+show_help() {
+    echo "使用方法: $0 [选项]"
+    echo ""
+    echo "选项:"
+    echo "  -h, --help      显示此帮助信息"
+    echo "  -i, --install   首次安装部署"
+    echo "  -u, --update    更新代码并重启服务"
+    echo "  -s, --status    查看服务状态"
+    echo "  -start          启动服务"
+    echo "  -stop           停止服务"
+    echo "  -restart        重启服务"
+    echo ""
+    echo "示例:"
+    echo "  $0 -u           # 更新代码并重启"
+    echo "  $0 -i           # 首次安装"
+}
+
+# 主函数
+main() {
+    # 初始化日志
+    echo "==============================================" > "$LOG_FILE"
+    echo "$APP_NAME 部署脚本 - $(date '+%Y-%m-%d %H:%M:%S')" >> "$LOG_FILE"
+    echo "==============================================" >> "$LOG_FILE"
+    
+    # 检查必要命令
+    check_command git
+    check_command python3
+    check_command pip3
+    check_command systemctl
+    
+    # 解析参数
+    case "$1" in
+        -h|--help)
+            show_help
+            exit 0
+            ;;
+        -i|--install)
+            check_root
+            init_project
+            pull_code
+            install_dependencies
+            setup_systemd
+            start_service
+            ;;
+        -u|--update)
+            info "执行更新操作..."
+            pull_code
+            install_dependencies
+            stop_service
+            start_service
+            ;;
+        -s|--status)
+            check_status
+            ;;
+        -start)
+            start_service
+            ;;
+        -stop)
+            stop_service
+            ;;
+        -restart)
+            stop_service
+            start_service
+            ;;
+        *)
+            show_help
+            exit 1
+            ;;
+    esac
+}
+
+# 执行主函数
+main "$@"
