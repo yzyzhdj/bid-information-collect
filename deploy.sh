@@ -15,7 +15,7 @@ NC='\033[0m' # No Color
 # 配置参数
 APP_NAME="bid-collector"
 PROJECT_DIR="/opt/bid_collector"
-GIT_REPO="https://github.com/your-repo/bid_collector.git"  # 替换为实际仓库地址
+GIT_REPO="https://gitee.com/dianqijun/bid-information-collector.git"
 VENV_DIR="$PROJECT_DIR/venv"
 REQUIREMENTS_FILE="$PROJECT_DIR/bid_collector/requirements.txt"
 LOG_FILE="/var/log/${APP_NAME}_deploy.log"
