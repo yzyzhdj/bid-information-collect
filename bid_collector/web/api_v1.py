@@ -37,7 +37,7 @@ def list_bids():
         buyer = request.args.get("buyer", "").strip()
         publish_date_start = request.args.get("publish_date_start", "").strip()
         publish_date_end = request.args.get("publish_date_end", "").strip()
-        sort_by = request.args.get("sort_by", "publish_date")
+        sort_by = request.args.get("sort_by", "created_at")
         sort_order = request.args.get("sort_order", "desc")
 
         if page < 1:
