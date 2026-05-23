@@ -49,6 +49,11 @@ def admin_page():
     return render_template("admin.html")
 
 
+@app.route("/plan/<int:bid_id>")
+def plan_detail(bid_id):
+    return render_template("plan_detail.html")
+
+
 @app.route("/api/bids", methods=["GET"])
 def get_bids():
     try:
@@ -57,10 +62,11 @@ def get_bids():
         keyword = request.args.get("keyword", "").strip()
         source = request.args.get("source", "").strip()
         bid_type = request.args.get("bid_type", "").strip()
+        notice_nature = request.args.get("notice_nature", "").strip()
         bidding_method = request.args.get("bidding_method", "").strip()
         province = request.args.get("province", "").strip()
         city = request.args.get("city", "").strip()
-        sort_by = request.args.get("sort_by", "publish_date")
+        sort_by = request.args.get("sort_by", "id")
         sort_order = request.args.get("sort_order", "desc")
 
         if page < 1:
@@ -89,6 +95,10 @@ def get_bids():
         if bid_type:
             conditions.append("b.bid_type = %s")
             params.append(bid_type)
+
+        if notice_nature:
+            conditions.append("b.notice_nature = %s")
+            params.append(notice_nature)
 
         if bidding_method:
             conditions.append("b.bidding_method = %s")
@@ -203,8 +213,8 @@ def get_filters():
         sources = db_manager.query_all(
             "SELECT DISTINCT source FROM bid_info WHERE source IS NOT NULL ORDER BY source"
         )
-        bid_types = db_manager.query_all(
-            "SELECT DISTINCT bid_type FROM bid_info WHERE bid_type IS NOT NULL AND bid_type != '' ORDER BY bid_type"
+        notice_natures = db_manager.query_all(
+            "SELECT DISTINCT notice_nature FROM bid_info WHERE notice_nature IS NOT NULL AND notice_nature != '' ORDER BY notice_nature"
         )
         methods = db_manager.query_all(
             "SELECT DISTINCT bidding_method FROM bid_info WHERE bidding_method IS NOT NULL AND bidding_method != '' ORDER BY bidding_method"
@@ -217,7 +227,7 @@ def get_filters():
             "code": 0,
             "data": {
                 "sources": [r["source"] for r in sources],
-                "bid_types": [r["bid_type"] for r in bid_types],
+                "notice_natures": [r["notice_nature"] for r in notice_natures],
                 "bidding_methods": [r["bidding_method"] for r in methods],
                 "provinces": [r["province"] for r in provinces],
             },

@@ -122,7 +122,8 @@
             <div class="filter-group"><label>省份</label><select id="province"><option value="">全部省份</option></select></div>
             <div class="filter-group"><label>城市</label><select id="city"><option value="">全部城市</option></select></div>
             <div class="filter-group"><label>数据来源</label><select id="source"><option value="">全部来源</option></select></div>
-            <div class="filter-group"><label>公告类型</label><select id="bidType"><option value="">全部类型</option></select></div>
+            <div class="filter-group"><label>采购分类</label><select id="bidType"><option value="">全部分类</option><option value="工程类">工程类</option><option value="服务类">服务类</option><option value="货物类">货物类</option><option value="其它类">其它类</option></select></div>
+            <div class="filter-group"><label>公告类型</label><select id="noticeNature"><option value="">全部类型</option></select></div>
             <div class="filter-group"><label>招标方式</label><select id="biddingMethod"><option value="">全部方式</option></select></div>
             <button class="btn btn-primary" onclick="doSearch()">搜索</button>
             <button class="btn btn-reset" onclick="doReset()">重置</button>
@@ -155,7 +156,7 @@
                 const r = await fetchJSON('/api/filters');
                 if (r.code !== 0) return;
                 fillSelect('source', r.data.sources, '全部来源');
-                fillSelect('bidType', r.data.bid_types, '全部类型');
+                fillSelect('noticeNature', r.data.notice_natures, '全部类型');
                 fillSelect('biddingMethod', r.data.bidding_methods, '全部方式');
                 fillSelect('province', r.data.provinces || [], '全部省份');
             } catch (e) { console.error(e); }
@@ -204,6 +205,7 @@
                 city: document.getElementById('city').value,
                 source: document.getElementById('source').value,
                 bid_type: document.getElementById('bidType').value,
+                notice_nature: document.getElementById('noticeNature').value,
                 bidding_method: document.getElementById('biddingMethod').value,
             });
             const listEl = document.getElementById('bidList');
@@ -216,7 +218,8 @@
                 if (!items.length) { listEl.innerHTML = '<div class="empty"><div class="icon">📋</div>暂无数据</div>'; document.getElementById('pagination').innerHTML = ''; return; }
                 listEl.innerHTML = items.map(b => {
                     const isResult = b.bid_type === '交易结果';
-                    const cardStyle = isResult ? 'border-left-color: #34a853;' : '';
+                    const isPlan = b.notice_nature === '招标计划';
+                    const cardStyle = isResult ? 'border-left-color: #34a853;' : (isPlan ? 'border-left-color: #fbbc04;' : '');
                     const titlePrefix = isResult ? '🏆 ' : '';
                     return `<div class="bid-card" style="${cardStyle}" onclick="showDetail(${b.id})">
                         <div class="bid-title">${titlePrefix}${esc(b.title)}</div>
@@ -250,6 +253,54 @@
             el.innerHTML = h;
         }
         function getPageRange(c, t) { let s = Math.max(1, c-2), e = Math.min(t, s+4); if (e-s < 4) s = Math.max(1, e-4); return [s, e]; }
+        function renderPlanDetail(d) {
+            let html = `<h2 style="border-bottom:2px solid #fbbc04;padding-bottom:12px;">📋 ${esc(d.title)}</h2>`;
+            html += '<div class="detail-grid">';
+            const fields = [
+                { label: '数据来源', value: d.source },
+                { label: '公告性质', value: d.notice_nature },
+                { label: '招标方式', value: d.bidding_method },
+                { label: '招标人', value: d.buyer },
+                { label: '招标人联系方式', value: d.buyer_contact },
+                { label: '代理机构', value: d.agent },
+                { label: '代理联系方式', value: d.agent_contact },
+                { label: '项目编号', value: d.project_number },
+                { label: '投资额', value: d.budget },
+                { label: '资金来源', value: d.transaction_result },
+                { label: '发布日期', value: d.publish_date ? fmtDate(d.publish_date) : '' },
+                { label: '计划发布时间', value: d.deadline },
+                { label: '地区', value: d.province ? d.province + (d.city ? ' ' + d.city : '') : '' },
+                { label: '监管部门', value: d.supervisor },
+            ];
+            for (const f of fields) {
+                if (f.value) {
+                    html += `<div class="detail-item"><div class="dl">${f.label}</div><div class="dv">${esc(f.value)}</div></div>`;
+                }
+            }
+            html += '</div>';
+            if (d.content) {
+                html += `<div class="section-title" style="border-bottom-color:#fbbc04;color:#ea8600;">项目概况</div>`;
+                html += `<div class="content-text">${formatContent(d.content)}</div>`;
+            }
+            if (d.attachments && d.attachments.length) {
+                html += `<div class="section-title" style="border-bottom-color:#fbbc04;color:#ea8600;">附件下载（共 ${d.attachments.length} 个）</div>`;
+                d.attachments.forEach(att => {
+                    const sizeStr = att.file_size ? (att.file_size > 1048576 ? (att.file_size/1048576).toFixed(1)+'MB' : (att.file_size/1024).toFixed(1)+'KB') : '';
+                    const typeIcon = {'pdf':'📄','doc':'📝','docx':'📝','xls':'📊','xlsx':'📊','zip':'📦','rar':'📦','ppt':'📑','pptx':'📑'}[att.file_type] || '📎';
+                    const downloadUrl = att.local_path ? `/api/attachments/${att.id}/download` : (att.original_url || '#');
+                    const statusTag = att.local_path ? '' : '<span class="att-status">仅链接</span>';
+                    html += `<div class="attachment-item">
+                        <span class="att-icon">${typeIcon}</span>
+                        <a class="att-link" href="${esc(downloadUrl)}" target="_blank">${esc(att.file_name)}</a>
+                        <span class="att-size">${sizeStr}</span>
+                        <span class="att-type">${esc(att.file_type||'').toUpperCase()}</span>
+                        ${statusTag}
+                    </div>`;
+                });
+            }
+            if (d.url) html += `<a class="btn-link" href="${esc(d.url)}" target="_blank">查看原始链接 →</a>`;
+            return html;
+        }
         async function showDetail(id) {
             const overlay = document.getElementById('modalOverlay'), body = document.getElementById('modalBody');
             body.innerHTML = '<div class="loading">加载中...</div>';
@@ -259,6 +310,13 @@
                 if (r.code !== 0) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
                 const d = r.data;
                 const isResult = d.bid_type === '交易结果';
+                const isPlan = d.notice_nature === '招标计划';
+
+                if (isPlan) {
+                    body.innerHTML = renderPlanDetail(d);
+                    return;
+                }
+
                 let html = `<h2>${isResult ? '🏆 ' : ''}${esc(d.title)}</h2>
                 <div class="detail-grid">
                     <div class="detail-item"><div class="dl">数据来源</div><div class="dv">${esc(d.source)}</div></div>
@@ -334,7 +392,7 @@
         function closeModal(e) { if (e.target === document.getElementById('modalOverlay')) closeDetail(); }
         function closeDetail() { document.getElementById('modalOverlay').classList.remove('active'); }
         function doSearch() { loadBids(1); }
-        function doReset() { document.getElementById('keyword').value=''; document.getElementById('province').value=''; document.getElementById('city').value=''; document.getElementById('source').value=''; document.getElementById('bidType').value=''; document.getElementById('biddingMethod').value=''; loadBids(1); }
+        function doReset() { document.getElementById('keyword').value=''; document.getElementById('province').value=''; document.getElementById('city').value=''; document.getElementById('source').value=''; document.getElementById('bidType').value=''; document.getElementById('noticeNature').value=''; document.getElementById('biddingMethod').value=''; loadBids(1); }
         function formatContent(text) {
                     if (!text) return '';
                     

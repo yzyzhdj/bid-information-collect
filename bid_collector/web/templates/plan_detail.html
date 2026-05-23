@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>招标计划详情</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; background: #f0f2f5; color: #333; min-height: 100vh; }
+        .header { background: linear-gradient(135deg, #1a73e8, #0d47a1); color: #fff; padding: 20px 0; box-shadow: 0 2px 8px rgba(0,0,0,.15); }
+        .header-inner { max-width: 1000px; margin: 0 auto; padding: 0 24px; display: flex; align-items: center; gap: 16px; }
+        .back-btn { display: inline-flex; align-items: center; gap: 6px; color: #fff; text-decoration: none; font-size: 14px; padding: 6px 14px; border-radius: 6px; background: rgba(255,255,255,.15); transition: background .2s; }
+        .back-btn:hover { background: rgba(255,255,255,.25); }
+        .header h1 { font-size: 18px; font-weight: 600; }
+        .detail-container { max-width: 1000px; margin: 24px auto; padding: 0 24px; }
+        .detail-card { background: #fff; border-radius: 12px; padding: 32px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+        .detail-title { font-size: 22px; font-weight: 700; color: #1a1a1a; line-height: 1.5; margin-bottom: 24px; padding-bottom: 16px; border-bottom: 2px solid #1a73e8; }
+        .detail-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; margin-bottom: 24px; }
+        .detail-item { padding: 14px 16px; background: #f8f9fa; border-radius: 8px; }
+        .detail-item .dl { font-size: 12px; color: #888; margin-bottom: 4px; }
+        .detail-item .dv { font-size: 15px; color: #333; font-weight: 500; word-break: break-all; }
+        .detail-item.full { grid-column: 1 / -1; }
+        .section-title { font-size: 16px; font-weight: 600; margin: 28px 0 14px; padding-bottom: 10px; border-bottom: 2px solid #1a73e8; color: #1a73e8; }
+        .content-text { font-size: 15px; line-height: 1.9; color: #555; padding: 16px; background: #f8f9fa; border-radius: 8px; }
+        .attachment-item { display: flex; align-items: center; gap: 10px; padding: 12px 16px; background: #f8f9fa; border-radius: 8px; margin-bottom: 8px; transition: background .2s; }
+        .attachment-item:hover { background: #e8f0fe; }
+        .att-icon { font-size: 20px; }
+        .att-link { color: #1a73e8; text-decoration: none; font-size: 14px; font-weight: 500; flex: 1; word-break: break-all; }
+        .att-link:hover { text-decoration: underline; }
+        .att-size { font-size: 12px; color: #888; white-space: nowrap; }
+        .att-type { display: inline-block; padding: 2px 6px; border-radius: 3px; font-size: 11px; font-weight: 600; background: #e8f0fe; color: #1a73e8; text-transform: uppercase; }
+        .att-status { display: inline-block; padding: 2px 6px; border-radius: 3px; font-size: 11px; font-weight: 600; background: #fef7e0; color: #ea8600; }
+        .btn-link { display: inline-block; margin-top: 20px; color: #1a73e8; text-decoration: none; font-size: 14px; }
+        .btn-link:hover { text-decoration: underline; }
+        .loading { text-align: center; padding: 80px; color: #888; font-size: 15px; }
+        .error { text-align: center; padding: 80px; color: #c62828; font-size: 15px; }
+        .tag { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 500; margin-right: 8px; }
+        .tag-source { background: #f3e8fd; color: #7c3aed; }
+        .tag-nature { background: #e8f0fe; color: #1a73e8; }
+        .tag-method { background: #fce4ec; color: #c62828; }
+        @media (max-width: 768px) {
+            .detail-grid { grid-template-columns: 1fr; }
+            .detail-title { font-size: 18px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div class="header-inner">
+            <a class="back-btn" href="/" onclick="history.back(); return false;">← 返回列表</a>
+            <h1>招标计划详情</h1>
+        </div>
+    </div>
+    <div class="detail-container">
+        <div class="detail-card" id="detailBody">
+            <div class="loading">加载中...</div>
+        </div>
+    </div>
+    <script>
+        async function fetchJSON(url) { return (await fetch(url)).json(); }
+        function esc(s) { if (!s) return ''; const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+        function fmtDate(s) { return s ? s.substring(0, 16).replace('T', ' ') : ''; }
+        function fmtSize(bytes) {
+            if (!bytes) return '';
+            return bytes > 1048576 ? (bytes / 1048576).toFixed(1) + 'MB' : (bytes / 1024).toFixed(1) + 'KB';
+        }
+
+        async function loadPlanDetail() {
+            const pathParts = window.location.pathname.split('/');
+            const id = pathParts[pathParts.length - 1];
+            const body = document.getElementById('detailBody');
+
+            try {
+                const r = await fetchJSON('/api/bids/' + id);
+                if (r.code !== 0) { body.innerHTML = '<div class="error">加载失败</div>'; return; }
+                const d = r.data;
+
+                let html = `<div class="detail-title">${esc(d.title)}</div>`;
+
+                html += '<div class="detail-grid">';
+
+                const fields = [
+                    { label: '数据来源', value: d.source },
+                    { label: '公告性质', value: d.notice_nature },
+                    { label: '招标方式', value: d.bidding_method },
+                    { label: '招标人', value: d.buyer },
+                    { label: '招标人联系方式', value: d.buyer_contact },
+                    { label: '代理机构', value: d.agent },
+                    { label: '代理联系方式', value: d.agent_contact },
+                    { label: '项目编号', value: d.project_number },
+                    { label: '投资额', value: d.budget },
+                    { label: '资金来源', value: d.transaction_result },
+                    { label: '发布日期', value: d.publish_date ? fmtDate(d.publish_date) : '' },
+                    { label: '计划发布时间', value: d.deadline },
+                    { label: '省份', value: d.province ? d.province + (d.city ? ' ' + d.city : '') : '' },
+                    { label: '监管部门', value: d.supervisor },
+                ];
+
+                for (const f of fields) {
+                    if (f.value) {
+                        html += `<div class="detail-item"><div class="dl">${f.label}</div><div class="dv">${esc(f.value)}</div></div>`;
+                    }
+                }
+
+                html += '</div>';
+
+                if (d.content) {
+                    html += `<div class="section-title">项目概况</div>`;
+                    html += `<div class="content-text">${esc(d.content)}</div>`;
+                }
+
+                if (d.attachments && d.attachments.length) {
+                    html += `<div class="section-title">附件下载（共 ${d.attachments.length} 个）</div>`;
+                    d.attachments.forEach(att => {
+                        const typeIcon = {'pdf':'📄','doc':'📝','docx':'📝','xls':'📊','xlsx':'📊','zip':'📦','rar':'📦'}[att.file_type] || '📎';
+                        const downloadUrl = att.local_path ? `/api/attachments/${att.id}/download` : (att.original_url || '#');
+                        const statusTag = att.local_path ? '' : '<span class="att-status">仅链接</span>';
+                        html += `<div class="attachment-item">
+                            <span class="att-icon">${typeIcon}</span>
+                            <a class="att-link" href="${esc(downloadUrl)}" target="_blank">${esc(att.file_name)}</a>
+                            <span class="att-size">${fmtSize(att.file_size)}</span>
+                            <span class="att-type">${esc(att.file_type||'').toUpperCase()}</span>
+                            ${statusTag}
+                        </div>`;
+                    });
+                }
+
+                if (d.url) {
+                    html += `<a class="btn-link" href="${esc(d.url)}" target="_blank">查看原始链接 →</a>`;
+                }
+
+                body.innerHTML = html;
+            } catch (e) {
+                body.innerHTML = '<div class="error">加载失败</div>';
+                console.error(e);
+            }
+        }
+
+        loadPlanDetail();
+    </script>
+</body>
+</html>
