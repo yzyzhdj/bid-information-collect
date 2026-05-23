@@ -551,6 +551,7 @@ class CcgpSpider(BaseSpider):
             text = a.get_text(strip=True)
             if not att_id:
                 continue
+            att_id = att_id.rstrip(",")
             href = "http://download.ccgp.gov.cn/oss/download?uuid=" + att_id
             if href in seen_urls:
                 continue

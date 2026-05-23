@@ -349,8 +349,14 @@ class BaseSpider(ABC):
 
             for attempt in range(2):
                 try:
+                    headers = {}
+                    if "download.ccgp.gov.cn" in original_url:
+                        headers = {
+                            "Referer": "http://www.ccgp.gov.cn/",
+                            "Origin": "http://www.ccgp.gov.cn",
+                        }
                     resp = self.session.get(
-                        original_url, timeout=30, stream=True, verify=False
+                        original_url, timeout=30, stream=True, verify=False, headers=headers
                     )
                     resp.raise_for_status()
                     content_type = resp.headers.get("Content-Type", "")
