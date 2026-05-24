@@ -766,6 +766,8 @@ class GgzySpider(BaseSpider):
             buyer_patterns = [
                 r"(?:招标人|采购人|项目业主|采购单位)[名称]*[：:]\s*([^\s,，。；;\n]+)",
                 r"(?:采购人|招标人)信息\s*\n\s*名称\s*[：:]\s*\n?\s*([^\n,，。；;]+)",
+                r"(?:招标人|采购人|项目业主|采购单位)：[\s\n]*([^\n,，。；;]+)",
+                r"(?:招标人|采购人|项目业主|采购单位)\s*\n[\s\n]*([^\n,，。；;]+)",
             ]
             for pattern in buyer_patterns:
                 m = re.search(pattern, text)
@@ -777,6 +779,8 @@ class GgzySpider(BaseSpider):
             agent_patterns = [
                 r"(?:招标代理机构|代理机构|招标代理)[名称]*[：:]\s*([^\s,，。；;\n]+)",
                 r"(?:采购代理机构|代理机构|招标代理机构)信息\s*\n\s*名称\s*[：:]\s*\n?\s*([^\n,，。；;]+)",
+                r"(?:招标代理机构|代理机构|招标代理)：[\s\n]*([^\n,，。；;]+)",
+                r"(?:招标代理机构|代理机构|招标代理)\s*\n[\s\n]*([^\n,，。；;]+)",
             ]
             for pattern in agent_patterns:
                 m = re.search(pattern, text)
@@ -904,6 +908,8 @@ class GgzySpider(BaseSpider):
                 r"开标日期[：:]\s*[\n\s]*(\d{4}-\d{1,2}-\d{1,2}\s*\d{1,2}:\d{1,2}(?::\d{1,2})?)",
                 r"开标时间[：:]\s*[\n\s]*(\d{4}-\d{1,2}-\d{1,2}\s*\d{1,2}:\d{1,2}(?::\d{1,2})?)",
                 r"开标时间[^。]*?(\d{4}年\d{1,2}月\d{1,2}日\s*\d{1,2}[：:点]\d{1,2})",
+                r"1\.\s*开标时间[^：:]*[：:][\s\n]*(\d{4}年\d{1,2}月\d{1,2}日\s*\d{1,2}[：:点]\d{1,2})",
+                r"开标时间[^。]*?(\d{4}年\d{1,2}月\d{1,2}日\s*\d{1,2}时\d{1,2}分)",
             ]
             for pattern in patterns:
                 m = re.search(pattern, text)
@@ -911,6 +917,21 @@ class GgzySpider(BaseSpider):
                     val = re.sub(r'\s+', ' ', m.group(1).strip())
                     result["open_bid_time"] = val
                     break
+
+        if not existing.get("project_number"):
+            patterns = [
+                r"(?:招标项目编号|项目编号|招标编号|项目代码|项目ID)[：:]\s*([^\s,，。；;\n]+)",
+                r"(?:招标项目编号|项目编号|招标编号|项目代码|项目ID)[：:]\s*\n?\s*([^\s,，。；;\n]+)",
+                r"招标编号[\s\S]*?([A-Z0-9-]+)",
+                r"项目编号[\s\S]*?([A-Z0-9-]+)",
+            ]
+            for pattern in patterns:
+                m = re.search(pattern, text)
+                if m:
+                    val = m.group(1).strip()
+                    if len(val) >= 5:
+                        result["project_number"] = val
+                        break
 
         if not existing.get("bidding_method"):
             m = re.search(r"(?:招标方式|采购方式)[：:]\s*(\S+)", text)
