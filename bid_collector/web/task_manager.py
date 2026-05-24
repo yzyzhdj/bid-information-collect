@@ -26,6 +26,8 @@ class SpiderTaskManager:
         self._scheduler_running = False
         self._scheduler_interval = 4
         self._task_history = []
+        self._tasks_lock = threading.Lock()
+        self._scheduler_lock = threading.Lock()
         self._init_tasks()
 
     def _init_tasks(self):
@@ -67,9 +69,28 @@ class SpiderTaskManager:
             self._stop_events[cfg["name"]] = threading.Event()
 
     def get_all_tasks(self):
-        result = []
-        for name, task in self._tasks.items():
-            result.append({
+        with self._tasks_lock:
+            result = []
+            for name, task in self._tasks.items():
+                result.append({
+                    "name": task["name"],
+                    "label": task["label"],
+                    "description": task["description"],
+                    "status": task["status"],
+                    "progress": task["progress"],
+                    "started_at": task["started_at"].isoformat() if task["started_at"] else None,
+                    "finished_at": task["finished_at"].isoformat() if task["finished_at"] else None,
+                    "collected": task["collected"],
+                    "error": task["error"],
+                })
+        return result
+
+    def get_task(self, name):
+        with self._tasks_lock:
+            task = self._tasks.get(name)
+            if not task:
+                return None
+            return {
                 "name": task["name"],
                 "label": task["label"],
                 "description": task["description"],
@@ -79,50 +100,34 @@ class SpiderTaskManager:
                 "finished_at": task["finished_at"].isoformat() if task["finished_at"] else None,
                 "collected": task["collected"],
                 "error": task["error"],
-            })
-        return result
-
-    def get_task(self, name):
-        task = self._tasks.get(name)
-        if not task:
-            return None
-        return {
-            "name": task["name"],
-            "label": task["label"],
-            "description": task["description"],
-            "status": task["status"],
-            "progress": task["progress"],
-            "started_at": task["started_at"].isoformat() if task["started_at"] else None,
-            "finished_at": task["finished_at"].isoformat() if task["finished_at"] else None,
-            "collected": task["collected"],
-            "error": task["error"],
-        }
+            }
 
     def start_task(self, name, max_pages=5):
-        task = self._tasks.get(name)
-        if not task:
-            return False, f"未知采集器: {name}"
+        with self._tasks_lock:
+            task = self._tasks.get(name)
+            if not task:
+                return False, f"未知采集器: {name}"
 
-        if task["status"] == "running":
-            return False, f"采集器 {task['label']} 正在运行中"
+            if task["status"] == "running":
+                return False, f"采集器 {task['label']} 正在运行中"
 
-        self._stop_events[name].clear()
+            self._stop_events[name].clear()
 
-        task["status"] = "running"
-        task["progress"] = "初始化中..."
-        task["started_at"] = datetime.now()
-        task["finished_at"] = None
-        task["collected"] = 0
-        task["error"] = None
+            task["status"] = "running"
+            task["progress"] = "初始化中..."
+            task["started_at"] = datetime.now()
+            task["finished_at"] = None
+            task["collected"] = 0
+            task["error"] = None
 
-        thread = threading.Thread(
-            target=self._run_spider,
-            args=(name, max_pages),
-            daemon=True,
-        )
-        task["thread"] = thread
-        thread.start()
-        return True, f"采集器 {task['label']} 已启动"
+            thread = threading.Thread(
+                target=self._run_spider,
+                args=(name, max_pages),
+                daemon=True,
+            )
+            task["thread"] = thread
+            thread.start()
+            return True, f"采集器 {task['label']} 已启动"
 
     def start_all(self, max_pages=5):
         results = []
@@ -134,17 +139,18 @@ class SpiderTaskManager:
         return results
 
     def stop_task(self, name):
-        task = self._tasks.get(name)
-        if not name:
-            return False, f"未知采集器: {name}"
+        with self._tasks_lock:
+            task = self._tasks.get(name)
+            if not name:
+                return False, f"未知采集器: {name}"
 
-        if task["status"] != "running":
-            return False, f"采集器 {task['label']} 未在运行"
+            if task["status"] != "running":
+                return False, f"采集器 {task['label']} 未在运行"
 
-        self._stop_events[name].set()
-        task["status"] = "stopping"
-        task["progress"] = "正在停止..."
-        return True, f"正在停止采集器 {task['label']}"
+            self._stop_events[name].set()
+            task["status"] = "stopping"
+            task["progress"] = "正在停止..."
+            return True, f"正在停止采集器 {task['label']}"
 
     def should_stop(self, name):
         return self._stop_events.get(name, threading.Event()).is_set()
@@ -203,17 +209,19 @@ class SpiderTaskManager:
         return next_time.isoformat()
 
     def _run_spider(self, name, max_pages):
-        task = self._tasks.get(name)
-        if not task:
-            return
+        with self._tasks_lock:
+            task = self._tasks.get(name)
+            if not task:
+                return
 
         try:
             from bid_collector.main import SPIDERS
 
             spider_cls = SPIDERS.get(name)
             if not spider_cls:
-                task["status"] = "error"
-                task["error"] = f"未找到采集器类: {name}"
+                with self._tasks_lock:
+                    task["status"] = "error"
+                    task["error"] = f"未找到采集器类: {name}"
                 return
 
             spider = spider_cls()
@@ -228,41 +236,45 @@ class SpiderTaskManager:
                 result = original_save(bid_data)
                 if result:
                     collected[0] += 1
-                    task["collected"] = collected[0]
-                    task["progress"] = f"已采集 {collected[0]} 条"
+                    with self._tasks_lock:
+                        task["collected"] = collected[0]
+                        task["progress"] = f"已采集 {collected[0]} 条"
                 return result
 
             spider.save_bid = counting_save
 
-            task["progress"] = f"开始采集 (最多 {max_pages} 页)"
+            with self._tasks_lock:
+                task["progress"] = f"开始采集 (最多 {max_pages} 页)"
 
             count = spider.run(max_pages=max_pages)
 
-            if self.should_stop(name):
-                task["status"] = "stopped"
-                task["progress"] = f"已停止 (采集 {count} 条)"
-            else:
-                task["status"] = "completed"
-                task["progress"] = f"完成 (共 {count} 条)"
+            with self._tasks_lock:
+                if self.should_stop(name):
+                    task["status"] = "stopped"
+                    task["progress"] = f"已停止 (采集 {count} 条)"
+                else:
+                    task["status"] = "completed"
+                    task["progress"] = f"完成 (共 {count} 条)"
 
-            task["collected"] = count
-            task["finished_at"] = datetime.now()
+                task["collected"] = count
+                task["finished_at"] = datetime.now()
 
-            self._task_history.append({
-                "spider": name,
-                "label": task["label"],
-                "started_at": task["started_at"].isoformat() if task["started_at"] else None,
-                "finished_at": task["finished_at"].isoformat(),
-                "collected": count,
-                "status": task["status"],
-            })
+                self._task_history.append({
+                    "spider": name,
+                    "label": task["label"],
+                    "started_at": task["started_at"].isoformat() if task["started_at"] else None,
+                    "finished_at": task["finished_at"].isoformat(),
+                    "collected": count,
+                    "status": task["status"],
+                })
 
             logger.info(f"采集器 {task['label']} 完成, 采集 {count} 条")
 
         except Exception as e:
-            task["status"] = "error"
-            task["error"] = str(e)
-            task["finished_at"] = datetime.now()
+            with self._tasks_lock:
+                task["status"] = "error"
+                task["error"] = str(e)
+                task["finished_at"] = datetime.now()
             logger.error(f"采集器 {name} 运行异常: {e}")
 
     def get_history(self, limit=50):
