@@ -269,11 +269,15 @@ def init_database():
             logger.info("数据表 admin_users 已就绪")
 
             cursor.execute("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'bid_info' AND COLUMN_NAME = 'correction_content'", (MYSQL_DATABASE,))
-            if cursor.fetchone():
-                cursor.execute("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'bid_info' AND COLUMN_NAME = 'open_bid_record'", (MYSQL_DATABASE,))
-                if not cursor.fetchone():
-                    cursor.execute("ALTER TABLE bid_info ADD COLUMN `open_bid_record` LONGTEXT DEFAULT NULL COMMENT '开标记录' AFTER `correction_content`")
-                    conn.commit()
-                    logger.info("已添加 open_bid_record 字段")
+            if not cursor.fetchone():
+                cursor.execute("ALTER TABLE bid_info ADD COLUMN `correction_content` LONGTEXT DEFAULT NULL COMMENT '更正公告内容' AFTER `transaction_result`")
+                conn.commit()
+                logger.info("已添加 correction_content 字段")
+            
+            cursor.execute("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'bid_info' AND COLUMN_NAME = 'open_bid_record'", (MYSQL_DATABASE,))
+            if not cursor.fetchone():
+                cursor.execute("ALTER TABLE bid_info ADD COLUMN `open_bid_record` LONGTEXT DEFAULT NULL COMMENT '开标记录' AFTER `correction_content`")
+                conn.commit()
+                logger.info("已添加 open_bid_record 字段")
     finally:
         pass
