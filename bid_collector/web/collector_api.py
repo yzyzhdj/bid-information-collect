@@ -120,3 +120,26 @@ def get_history():
     except Exception as e:
         logger.error(f"get_history错误: {e}")
         return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@collector_bp.route("/logs", methods=["GET"])
+@require_admin_token
+def get_realtime_logs():
+    try:
+        limit = request.args.get("limit", 50, type=int)
+        logs = task_manager.get_realtime_logs(limit)
+        return jsonify({"code": 0, "message": "success", "data": {"logs": logs}})
+    except Exception as e:
+        logger.error(f"get_realtime_logs错误: {e}")
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@collector_bp.route("/logs/clear", methods=["POST"])
+@require_admin_token
+def clear_logs():
+    try:
+        task_manager.clear_logs()
+        return jsonify({"code": 0, "message": "日志已清空"})
+    except Exception as e:
+        logger.error(f"clear_logs错误: {e}")
+        return jsonify({"code": 1, "message": str(e)}), 500

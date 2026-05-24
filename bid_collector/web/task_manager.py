@@ -28,6 +28,8 @@ class SpiderTaskManager:
         self._task_history = []
         self._tasks_lock = threading.Lock()
         self._scheduler_lock = threading.Lock()
+        self._realtime_logs = []
+        self._logs_lock = threading.Lock()
         self._init_tasks()
 
     def _init_tasks(self):
@@ -222,6 +224,7 @@ class SpiderTaskManager:
                 with self._tasks_lock:
                     task["status"] = "error"
                     task["error"] = f"未找到采集器类: {name}"
+                self.add_log(name, f"错误: 未找到采集器类 {name}", "error")
                 return
 
             spider = spider_cls()
@@ -239,12 +242,16 @@ class SpiderTaskManager:
                     with self._tasks_lock:
                         task["collected"] = collected[0]
                         task["progress"] = f"已采集 {collected[0]} 条"
+                    if collected[0] % 10 == 0:
+                        self.add_log(name, f"已采集 {collected[0]} 条数据...", "info")
                 return result
 
             spider.save_bid = counting_save
 
             with self._tasks_lock:
                 task["progress"] = f"开始采集 (最多 {max_pages} 页)"
+
+            self.add_log(name, f"开始采集，预计最多 {max_pages} 页", "info")
 
             count = spider.run(max_pages=max_pages)
 
@@ -268,6 +275,7 @@ class SpiderTaskManager:
                     "status": task["status"],
                 })
 
+            self.add_log(name, f"采集完成，共 {count} 条", "success")
             logger.info(f"采集器 {task['label']} 完成, 采集 {count} 条")
 
         except Exception as e:
@@ -275,10 +283,31 @@ class SpiderTaskManager:
                 task["status"] = "error"
                 task["error"] = str(e)
                 task["finished_at"] = datetime.now()
+            self.add_log(name, f"采集异常: {str(e)}", "error")
             logger.error(f"采集器 {name} 运行异常: {e}")
 
     def get_history(self, limit=50):
         return self._task_history[-limit:]
+
+    def add_log(self, spider_name, message, level="info"):
+        with self._logs_lock:
+            log_entry = {
+                "time": datetime.now().isoformat(),
+                "spider": spider_name,
+                "level": level,
+                "message": message
+            }
+            self._realtime_logs.append(log_entry)
+            if len(self._realtime_logs) > 200:
+                self._realtime_logs = self._realtime_logs[-200:]
+
+    def get_realtime_logs(self, limit=50):
+        with self._logs_lock:
+            return self._realtime_logs[-limit:]
+
+    def clear_logs(self):
+        with self._logs_lock:
+            self._realtime_logs.clear()
 
 
 task_manager = SpiderTaskManager()
