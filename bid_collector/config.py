@@ -2,7 +2,7 @@ import os
 
 MYSQL_HOST = os.getenv("MYSQL_HOST", "localhost")
 MYSQL_PORT = int(os.getenv("MYSQL_PORT", 3306))
-MYSQL_USER = os.getenv("MYSQL_USER", "bid_data")
+MYSQL_USER = os.getenv("MYSQL_USER", "root")
 MYSQL_PASSWORD = os.getenv("MYSQL_PASSWORD", "xiujun")
 MYSQL_DATABASE = os.getenv("MYSQL_DATABASE", "bid_data")
 MYSQL_CHARSET = "utf8mb4"
@@ -24,7 +24,7 @@ ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "bid_admin_2026_secure_token")
 
 LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bid_collector.log")
 
-ATTACHMENT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "attachments")
+ATTACHMENT_DIR = os.getenv("ATTACHMENT_DIR", "/data/tender_attachments")
 
 ATTACHMENT_EXTENSIONS = {
     ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",

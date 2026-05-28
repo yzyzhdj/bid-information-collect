@@ -2,6 +2,7 @@ import hashlib
 import os
 import re
 import time
+from datetime import datetime
 import requests
 from abc import ABC, abstractmethod
 from loguru import logger
@@ -316,8 +317,9 @@ class BaseSpider(ABC):
         if not attachments:
             return
         os.makedirs(ATTACHMENT_DIR, exist_ok=True)
-        bid_dir = os.path.join(ATTACHMENT_DIR, str(bid_id))
-        os.makedirs(bid_dir, exist_ok=True)
+        today = datetime.now().strftime("%Y-%m-%d")
+        date_dir = os.path.join(ATTACHMENT_DIR, today)
+        os.makedirs(date_dir, exist_ok=True)
 
         saved_count = 0
         for att in attachments:
@@ -340,29 +342,60 @@ class BaseSpider(ABC):
             file_size = None
             download_ok = False
 
-            local_path = os.path.join(bid_dir, file_name)
+            base_name = f"{bid_id}_{file_name}"
+            local_path = os.path.join(date_dir, base_name)
             base, ext_part = os.path.splitext(local_path)
             counter = 1
             while os.path.exists(local_path):
                 local_path = f"{base}_{counter}{ext_part}"
                 counter += 1
 
+            clean_url = original_url.strip()
+            if clean_url.endswith(',') or clean_url.endswith('，'):
+                clean_url = clean_url[:-1]
+            clean_url = clean_url.replace(',"', '"').replace('，"', '"')
+            if '?' in clean_url:
+                parts = clean_url.split('?')
+                params = parts[1]
+                param_list = []
+                for param in params.split('&'):
+                    if '=' in param:
+                        key, val = param.split('=', 1)
+                        val = val.rstrip(',').rstrip('，')
+                        param_list.append(f"{key}={val}")
+                    else:
+                        param_list.append(param)
+                clean_url = f"{parts[0]}?{'&'.join(param_list)}"
             for attempt in range(3):
                 try:
-                    if "download.ccgp.gov.cn" in original_url:
-                        download_url = original_url.replace("http://download.ccgp.gov.cn", "https://oss.ccgp.gov.cn")
+                    if "download.ccgp.gov.cn" in clean_url:
+                        download_url = clean_url.replace("http://download.ccgp.gov.cn", "https://oss.ccgp.gov.cn")
+                        download_url = download_url.replace("http://oss.ccgp.gov.cn", "https://oss.ccgp.gov.cn")
                         ccgp_headers = {
-                            "Referer": "http://www.ccgp.gov.cn/",
-                            "Origin": "http://www.ccgp.gov.cn",
-                            "Accept": "*/*",
+                            "Referer": "https://www.ccgp.gov.cn/",
+                            "Origin": "https://www.ccgp.gov.cn",
+                            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8",
                             "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                            "Accept-Encoding": "gzip, deflate, br",
+                            "Connection": "keep-alive",
+                            "Upgrade-Insecure-Requests": "1",
+                            "Sec-Ch-Ua": "\"Not/A)Brand\";v=\"8\", \"Chromium\";v=\"126\", \"Google Chrome\";v=\"126\"",
+                            "Sec-Ch-Ua-Mobile": "?0",
+                            "Sec-Ch-Ua-Platform": "\"Windows\"",
+                            "Sec-Fetch-Dest": "document",
+                            "Sec-Fetch-Mode": "navigate",
+                            "Sec-Fetch-Site": "same-site",
+                            "Sec-Fetch-User": "?1",
                         }
-                        resp = self.session.get(
-                            download_url, timeout=30, stream=True, verify=False, headers=ccgp_headers
+                        download_session = requests.Session()
+                        download_session.headers.update(ccgp_headers)
+                        download_session.mount("https://", requests.adapters.HTTPAdapter(max_retries=2))
+                        resp = download_session.get(
+                            download_url, timeout=60, stream=True, verify=False
                         )
                     else:
                         resp = self.session.get(
-                            original_url, timeout=30, stream=True, verify=False
+                            clean_url, timeout=60, stream=True, verify=False
                         )
                     resp.raise_for_status()
                     content_type = resp.headers.get("Content-Type", "")
@@ -386,11 +419,10 @@ class BaseSpider(ABC):
                     download_ok = True
                     break
                 except Exception as e:
-                    logger.warning(f"[{self.name}] 下载附件失败(第{attempt+1}次): {original_url}, 错误: {e}")
+                    logger.warning(f"[{self.name}] 下载附件失败(第{attempt+1}次): {clean_url}, 错误: {e}")
                     if os.path.exists(local_path):
                         os.remove(local_path)
-                    if attempt == 0:
-                        time.sleep(2)
+                    time.sleep(3 * (attempt + 1))
 
             if download_ok:
                 saved_count += 1
