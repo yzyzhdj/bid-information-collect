@@ -69,6 +69,11 @@
         .content-section { margin-top: 16px; }
         .content-section h3 { font-size: 15px; font-weight: 600; margin-bottom: 12px; padding-bottom: 8px; border-bottom: 1px solid #eee; }
         .content-text { font-size: 14px; line-height: 1.8; color: #555; max-height: 500px; overflow-y: auto; }
+        .content-text table { border-collapse: collapse; width: 100%; margin: 10px 0; font-size: 13px; background: #fff; table-layout: auto; }
+        .content-text table colgroup col { min-width: 80px; }
+        .content-text table td, .content-text table th { border: 1px solid #ccc; padding: 6px 8px; word-break: break-all; text-align: left; vertical-align: top; min-width: 80px; }
+        .content-text p { margin: 6px 0; }
+        .content-text img { max-width: 100%; height: auto; }
         .content-text .table-row { display: flex; background: #f0f2f5; border-radius: 4px; margin: 4px 0; padding: 6px 10px; font-size: 13px; line-height: 1.6; }
         .content-text .table-row .table-cell { flex: 1; padding: 2px 6px; min-width: 80px; word-break: break-all; }
         .content-text .table-header { font-weight: 600; background: #e8f0fe; }
@@ -395,6 +400,12 @@
         function doReset() { document.getElementById('keyword').value=''; document.getElementById('province').value=''; document.getElementById('city').value=''; document.getElementById('source').value=''; document.getElementById('bidType').value=''; document.getElementById('noticeNature').value=''; document.getElementById('biddingMethod').value=''; loadBids(1); }
         function formatContent(text) {
                     if (!text) return '';
+                    
+                    // 检测是否是 HTML 内容（包含 <table>、<div>、<p> 等标签）
+                    if (/<(?:table|div|p|tr|td|th|tbody|thead)[ >]/i.test(text)) {
+                        // 直接输出 HTML 表格，但需要先过滤掉可能的危险内容
+                        return sanitizeHtml(text);
+                    }
                     
                     // 预处理：统一换行符
                     let processed = text
@@ -735,6 +746,35 @@
                     return html;
                 }
                 function esc(s) { if (!s) return ''; const d = document.createElement('div'); d.textContent = s; return d.innerHTML; }
+
+                // 简单的 HTML 清理函数：移除危险标签和属性，保留表格相关标签
+                function sanitizeHtml(html) {
+                    if (!html) return '';
+                    const div = document.createElement('div');
+                    div.innerHTML = html;
+                    // 递归清理：移除 script、style、iframe、object、embed 等危险元素
+                    const dangerousTags = ['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'LINK', 'META', 'FORM', 'INPUT', 'BUTTON', 'A'];
+                    function clean(node) {
+                        if (!node) return;
+                        const children = Array.from(node.children);
+                        for (const child of children) {
+                            if (dangerousTags.includes(child.tagName)) {
+                                child.remove();
+                            } else {
+                                // 移除危险属性
+                                const attrs = Array.from(child.attributes || []);
+                                for (const attr of attrs) {
+                                    if (/^on/i.test(attr.name) || attr.name === 'href' && /^javascript:/i.test(attr.value)) {
+                                        child.removeAttribute(attr.name);
+                                    }
+                                }
+                                clean(child);
+                            }
+                        }
+                    }
+                    clean(div);
+                    return div.innerHTML;
+                }
         function fmtDate(s) { return s ? s.substring(0,16).replace('T',' ') : ''; }
         function getTagClass(t) { if (t.includes('招标') && !t.includes('中标')) return 'tag-zb'; if (t.includes('中标')||t.includes('成交')) return 'tag-zbgs'; return 'tag-other'; }
         document.getElementById('keyword').addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });

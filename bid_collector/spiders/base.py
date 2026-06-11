@@ -16,42 +16,21 @@ def clean_content(soup_or_element):
     for tag in element.find_all(["script", "style", "img"]):
         tag.decompose()
 
-    for table in element.find_all("table"):
-        rows = table.find_all("tr")
-        table_lines = []
-        for row in rows:
-            cells = row.find_all(["td", "th"])
-            cell_texts = []
-            for cell in cells:
-                text = cell.get_text(strip=True, separator=" ")
-                text = re.sub(r"\s+", " ", text)
-                cell_texts.append(text)
-            if any(t for t in cell_texts):
-                table_lines.append(" | ".join(cell_texts))
-        if table_lines:
-            table.replace_with(BeautifulSoup(
-                "<p>【表格】</p>\n" + "\n".join(table_lines) + "\n<p>【/表格】</p>",
-                "lxml"
-            ).find("p").parent)
+    # 保留 HTML 表格结构，移除危险属性
+    dangerous_attrs = ["onclick", "onload", "onerror", "onmouseover", "onmouseout"]
+    for tag in element.find_all(True):
+        for attr in dangerous_attrs:
+            if attr in tag.attrs:
+                del tag.attrs[attr]
+        # 移除javascript:链接
+        if tag.get("href") and str(tag.get("href")).lower().startswith("javascript:"):
+            del tag.attrs["href"]
 
-    text = element.get_text(separator="\n")
-    lines = text.split("\n")
-    cleaned = []
-    for line in lines:
-        line = line.strip()
-        if not line:
-            continue
-        if line.startswith("【表格】") or line.startswith("【/表格】"):
-            cleaned.append(line)
-            continue
-        if "|" in line and line.count("|") >= 1:
-            cleaned.append(line)
-            continue
-        cleaned.append(line)
-
-    result = "\n".join(cleaned)
-    result = re.sub(r"\n{3,}", "\n\n", result)
-    return result
+    # 返回清理后的 HTML
+    html = element.decode()
+    # 移除多余空白
+    html = re.sub(r"\n\s*\n", "\n", html)
+    return html.strip()
 
 
 BID_INFO_FIELDS = [
