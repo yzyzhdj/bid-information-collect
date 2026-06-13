@@ -721,7 +721,7 @@ class LanzhouSpider(BaseSpider):
                         "province": "甘肃",
                         "city": "兰州",
                         "project_number": detail.get("project_number", "") if detail else "",
-                        "content": content[:50000],
+                        "content": content,
                         "transaction_result": "",
                         "correction_content": "",
                         "open_bid_record": "",

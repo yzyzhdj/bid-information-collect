@@ -39,7 +39,8 @@ BID_INFO_FIELDS = [
     "bidding_method", "supervisor", "notice_nature", "bid_type",
     "open_bid_time", "province", "city", "project_number", "content", "transaction_result",
     "correction_content", "open_bid_record", "url_hash", "parent_id",
-    "winner", "win_amount",
+    "winner", "win_amount", "winner_contact", "industry", "buyer_type", "doc_get_time",
+    "buyer_address", "agent_address", "max_price",
 ]
 
 BID_SECTION_FIELDS = [

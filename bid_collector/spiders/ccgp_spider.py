@@ -235,6 +235,11 @@ class CcgpSpider(BaseSpider):
         if not text:
             return result
 
+        # 如果传入的是 HTML，先去除 HTML 标签
+        if "<" in text and ">" in text:
+            from bs4 import BeautifulSoup
+            text = BeautifulSoup(text, "lxml").get_text(separator="\n")
+
         if not result.get("buyer"):
             m = re.search(r"(?:采购单位|采购人|招标人)[名称]*[：:]\s*([^\s,，。；;\n]+)", text)
             if m:
@@ -296,7 +301,9 @@ class CcgpSpider(BaseSpider):
         if not result.get("bidding_method"):
             m = re.search(r"(?:采购方式|招标方式)[：:]\s*(\S+)", text)
             if m:
-                result["bidding_method"] = m.group(1).strip()
+                # 去掉尾部标点: ；;,。 " " (中文/英文分号/逗号/句号/引号)
+                v = m.group(1).strip().rstrip("；;,。\u3000\"'")
+                if v: result["bidding_method"] = v[:50]
 
         if not result.get("supervisor"):
             m = re.search(r"(?:监督部门|监管部门|同级财政)[名称]*[：:]\s*([^\s,，。；;\n]+)", text)

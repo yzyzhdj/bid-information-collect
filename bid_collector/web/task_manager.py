@@ -54,6 +54,11 @@ class SpiderTaskManager:
                 "label": "兰州市公共资源交易中心",
                 "description": "采集兰州市公共资源交易中心的招标计划",
             },
+            {
+                "name": "jiangxi",
+                "label": "江西省公共资源交易平台",
+                "description": "采集江西省公共资源交易平台的交易公告和成交公示",
+            },
         ]
         for cfg in spider_configs:
             self._tasks[cfg["name"]] = {

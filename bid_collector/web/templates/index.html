@@ -337,25 +337,12 @@
                     <div class="detail-item"><div class="dl">发布时间</div><div class="dv">${d.publish_date?fmtDate(d.publish_date):'-'}</div></div>
                     <div class="detail-item"><div class="dl">投标截止日期</div><div class="dv">${esc(d.deadline||'-')}</div></div>
                     <div class="detail-item"><div class="dl">开标时间</div><div class="dv">${esc(d.open_bid_time||'-')}</div></div>
+                    ${(d.notice_nature==='中标公示'||d.notice_nature==='成交公示'||d.notice_nature==='中标结果') && d.winner ? '<div class="detail-item"><div class="dl">🏆 中标人</div><div class="dv" style="color:#34a853;font-weight:700;">' + esc(d.winner) + '</div></div>' : ''}
+                    ${(d.notice_nature==='中标公示'||d.notice_nature==='成交公示'||d.notice_nature==='中标结果') && d.winner_contact ? '<div class="detail-item"><div class="dl">📞 中标人联系方式</div><div class="dv">' + esc(d.winner_contact) + '</div></div>' : ''}
                     <div class="detail-item full"><div class="dl">监管部门</div><div class="dv">${esc(d.supervisor||'-')}</div></div>
                     ${isResult && d.winner ? '<div class="detail-item full"><div class="dl">🏆 中标单位</div><div class="dv" style="color:#34a853;font-weight:700;">' + esc(d.winner) + '</div></div>' : ''}
                     ${isResult && d.win_amount ? '<div class="detail-item full"><div class="dl">💰 中标金额</div><div class="dv" style="color:#34a853;font-weight:700;">' + esc(d.win_amount) + '</div></div>' : ''}
                 </div>`;
-                if (d.sections && d.sections.length) {
-                    html += `<div class="section-title">标段信息（共 ${d.sections.length} 个标段/包）</div>`;
-                    d.sections.forEach((s, i) => {
-                        html += `<div class="section-card"><div class="section-grid">
-                            <div class="section-item"><div class="sl">标段名称</div><div class="sv">${esc(s.section_name||'-')}</div></div>
-                            <div class="section-item"><div class="sl">包编号</div><div class="sv">${esc(s.package_number||'-')}</div></div>
-                            <div class="section-item"><div class="sl">估算价(万元)</div><div class="sv">${esc(s.estimated_price||'-')}</div></div>
-                            <div class="section-item"><div class="sl">标段分类名称</div><div class="sv">${esc(s.section_category||'-')}</div></div>
-                            <div class="section-item"><div class="sl">招标类别</div><div class="sv">${esc(s.bidding_category||'-')}</div></div>
-                            <div class="section-item"><div class="sl">招标文件</div><div class="sv">${esc(s.bid_document||'-')}</div></div>
-                            <div class="section-item" style="grid-column:1/-1"><div class="sl">投标人资格条件</div><div class="sv">${esc(s.qualification||'-')}</div></div>
-                            <div class="section-item" style="grid-column:1/-1"><div class="sl">标段内容</div><div class="sv">${esc(s.section_content||'-')}</div></div>
-                        </div></div>`;
-                    });
-                }
                 if (d.attachments && d.attachments.length) {
                     html += `<div class="section-title">附件下载（共 ${d.attachments.length} 个）</div>`;
                     d.attachments.forEach(att => {

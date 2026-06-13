@@ -612,6 +612,11 @@ class GgzySpider(BaseSpider):
         if not text:
             return result
 
+        # 如果传入的是 HTML，先去除 HTML 标签
+        if "<" in text and ">" in text:
+            from bs4 import BeautifulSoup
+            text = BeautifulSoup(text, "lxml").get_text(separator="\n")
+
         merged_text = self._merge_broken_lines(text)
 
         table_data = self._parse_table_text(merged_text)
@@ -755,7 +760,8 @@ class GgzySpider(BaseSpider):
         method_keys = ["招标方式", "采购方式"]
         for key in method_keys:
             if key in table_data and not result.get("bidding_method"):
-                result["bidding_method"] = table_data[key]
+                v = table_data[key].strip().rstrip("；;,。\u3000\"'")
+                if v: result["bidding_method"] = v[:50]
 
         return result
 
@@ -792,8 +798,10 @@ class GgzySpider(BaseSpider):
         current_section = "buyer"
         buyer_contact_name = None
         buyer_contact_phone = None
+        buyer_address = None
         agent_contact_name = None
         agent_contact_phone = None
+        agent_address = None
 
         i = 0
         while i < len(lines):
@@ -802,17 +810,34 @@ class GgzySpider(BaseSpider):
                 i += 1
                 continue
 
-            if re.search(r'(?:招标人|采购人|采购单位|采购人信息)', line):
+            # 段标识别: 用宽松匹配处理"招 标 人"/"代理机 构"等带空格的格式
+            if re.search(r'招\s*标\s*人|采\s*购\s*人|采\s*购\s*单\s*位|采\s*购\s*人\s*信\s*息', line):
                 current_section = "buyer"
-            elif re.search(r'(?:代理机构|招标代理|代理机构信息)', line):
+            elif re.search(r'代\s*理\s*机\s*构|招\s*标\s*代\s*理|代\s*理\s*机\s*构\s*信\s*息', line):
                 current_section = "agent"
+            elif re.search(r'监\s*督\s*部\s*门|监\s*管\s*部\s*门|投\s*诉\s*电\s*话|纪\s*检', line):
+                # 进入监督段, 不再采集 buyer/agent 联系/地址
+                current_section = "supervisor"
+
+            # 地址: "地址：xxx" (在 buyer/agent 段有效)
+            m_addr = re.match(r'^\s*地\s*址\s*[：:]\s*(.*)', line)
+            if m_addr:
+                val = m_addr.group(1).strip()
+                if not val and i + 1 < len(lines):
+                    next_line = lines[i + 1].strip()
+                    if next_line and not re.match(r'(?:招标人|采购人|代理|电话|地址|名称|联系|联\s*系|日\s*期|监\s*督)', next_line):
+                        val = next_line
+                if val and current_section == "buyer" and not buyer_address:
+                    buyer_address = val[:300]
+                elif val and current_section == "agent" and not agent_address:
+                    agent_address = val[:300]
 
             m = re.search(r'(?:联系人)[：:]\s*(.*)', line)
             if m:
                 val = m.group(1).strip()
                 if not val and i + 1 < len(lines):
                     next_line = lines[i + 1].strip()
-                    if next_line and not re.match(r'(?:招标人|采购人|代理|电话|地址|名称|联系|地\s*址|名\s*称)', next_line):
+                    if next_line and not re.match(r'(?:招标人|采购人|代理|电话|地址|名称|联系|地\s*址|名\s*称|日\s*期|监\s*督)', next_line):
                         val = next_line
                 if val:
                     name_match = re.match(r'([\u4e00-\u9fff·]+(?:、[\u4e00-\u9fff·]+)*)', val)
@@ -822,34 +847,42 @@ class GgzySpider(BaseSpider):
                         val = re.split(r'[,，;；\s]', val)[0]
                     if current_section == "buyer":
                         buyer_contact_name = val
-                    else:
+                    elif current_section == "agent":
                         agent_contact_name = val
+                    # supervisor 段不采集
 
             m = re.search(r'(?:联系电话|联系方式|电话|手机)[：:]\s*(.*)', line)
             if m:
+                # 排除"投诉电话" (它属于监督段, 但前面有"电话"作为子串)
+                is_complaint = re.search(r'投\s*诉\s*电\s*话', line)
                 val = m.group(1).strip()
                 if not val and i + 1 < len(lines):
                     next_line = lines[i + 1].strip()
-                    if next_line and not re.match(r'(?:招标人|采购人|代理|联系人|地址|名称|联系|地\s*址|名\s*称)', next_line):
+                    if next_line and not re.match(r'(?:招标人|采购人|代理|联系人|地址|名称|联系|地\s*址|名\s*称|日\s*期|监\s*督)', next_line):
                         val = next_line
-                if val:
-                    phone_match = re.search(r'[\d\-\+\(\)（）\s]+\d', val)
-                    if phone_match:
-                        val = phone_match.group(0).strip()
+                if val and not is_complaint:
+                    # 取所有电话号码 (可能多个用"、"或","分隔)
+                    phones = re.findall(r'[\d\-]{7,15}', val)
+                    if phones:
+                        val = "、".join(phones)
                     else:
                         val = re.split(r'[,，;；]', val)[0].strip()
                     if current_section == "buyer":
                         buyer_contact_phone = val
-                    else:
+                    elif current_section == "agent":
                         agent_contact_phone = val
+                    # supervisor 段不采集 buyer/agent
 
             i += 1
 
         if not existing.get("buyer_contact") and not result.get("buyer_contact") and (buyer_contact_name or buyer_contact_phone):
             result["buyer_contact"] = " ".join(filter(None, [buyer_contact_name, buyer_contact_phone]))
-
         if not existing.get("agent_contact") and not result.get("agent_contact") and (agent_contact_name or agent_contact_phone):
             result["agent_contact"] = " ".join(filter(None, [agent_contact_name, agent_contact_phone]))
+        if not existing.get("buyer_address") and not result.get("buyer_address") and buyer_address:
+            result["buyer_address"] = buyer_address
+        if not existing.get("agent_address") and not result.get("agent_address") and agent_address:
+            result["agent_address"] = agent_address
 
         for key in ["buyer", "agent"]:
             if result.get(key):
@@ -882,6 +915,50 @@ class GgzySpider(BaseSpider):
                 m = re.search(r"金额[（(]元[）)][：:]*\s*\n?\s*([\d,]+\.?\d*)", text)
                 if m:
                     result["budget"] = m.group(1).strip() + "元"
+
+        # ===== 中标人 / 中标金额 / 中标人联系方式 (中标结果公告) =====
+        if not existing.get("winner"):
+            m = re.search(r"确定\s*(?:中标单位|中标人|成交供应商|成交单位|成交人)\s*[为是]?\s*[：:]?\s*([^\n\r；;;,，]{2,80}?)(?:\s*[；;,,]|$)", text)
+            if m:
+                v = m.group(1).strip()
+                # 截到下一关键词(中标价/项目经理/注册编号等)
+                v = re.split(r"(?:中标价|中标金额|项目经理|注册编号|工期|质量|评标|公示|项目)", v)[0].strip()
+                if v and v not in ("/", "-", "无"):
+                    result["winner"] = v[:200]
+        if not existing.get("winner"):
+            # 备选: "中标人/单位/供应商：xxx"
+            m = re.search(r"(?:中标人|中标单位|中标供应商|成交供应商|成交单位|成交人)\s*[：:]\s*([^\n\r；;;,，]{2,80}?)(?:\s*[；;,,]|$)", text)
+            if m:
+                v = m.group(1).strip()
+                v = re.split(r"(?:中标价|中标金额|项目经理|注册编号|工期|质量|评标|公示)", v)[0].strip()
+                if v and v not in ("/", "-", "无"):
+                    result["winner"] = v[:200]
+        if not existing.get("winner"):
+            # 备选2: 排名表 "1 XXX 4429260.01 91.61 1" (第一行/列) - 表格中"序号+公司名"
+            m = re.search(r"序号\s+(?:投标单位名称|投标人名称|供应商名称|单位名称).*?\n.*?1\s+(\S+?(?:公司|集团|有限(?:责任)?公司))", text)
+            if m:
+                v = m.group(1).strip()
+                v = re.split(r"\s+", v)[0]
+                if v: result["winner"] = v[:200]
+
+        if not existing.get("win_amount"):
+            m = re.search(r"(?:中标价|成交价|中标金额|成交金额|签约价|合同价)\s*[为是]?\s*[：:]\s*([\d,]+\.?\d*\s*元?)", text)
+            if m:
+                result["win_amount"] = m.group(1).strip()[:100]
+        if not existing.get("win_amount"):
+            # 兜底: 排名表中"1 XXX 4429260.01 91.61 1" - 取"1 行 第二个数"作为中标价
+            m = re.search(r"序号\s+(?:投标单位名称|投标人名称|供应商名称|单位名称).*?\n.*?1\s+\S+?\s+([\d,]+\.\d+)", text)
+            if m:
+                result["win_amount"] = (m.group(1).strip() + "元")[:100]
+
+        if not existing.get("winner_contact"):
+            # 在中标人段后扫"电话/联系人/邮箱" (不常出现, 兜底)
+            if result.get("winner"):
+                winner_pos = text.find(result["winner"])
+                if winner_pos >= 0:
+                    window = text[winner_pos: winner_pos + 200]
+                    m = re.search(r"(?:电话|联系人|手机|联系方式)\s*[：:]\s*(\S+?)(?:\s|$)", window)
+                    if m: result["winner_contact"] = m.group(1).strip()[:200]
 
         if not existing.get("deadline"):
             patterns = [
@@ -936,7 +1013,9 @@ class GgzySpider(BaseSpider):
         if not existing.get("bidding_method"):
             m = re.search(r"(?:招标方式|采购方式)[：:]\s*(\S+)", text)
             if m:
-                result["bidding_method"] = m.group(1).strip()
+                # 去掉尾部标点: ；;,。 " " (中文/英文分号/逗号/句号/引号)
+                v = m.group(1).strip().rstrip("；;,。\u3000\"'")
+                if v: result["bidding_method"] = v[:50]
 
         if not existing.get("supervisor"):
             m = re.search(r"(?:监督部门|监管部门)[名称]*[：:]\s*([^\s,，。；;\n]+)", text)
@@ -996,10 +1075,22 @@ class GgzySpider(BaseSpider):
                 continue
 
             is_attachment = False
+            # 1. URL 含文件扩展名
             ext = os.path.splitext(href.split("?")[0])[1].lower()
             if ext in {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".zip", ".rar", ".7z", ".ppt", ".pptx"}:
                 is_attachment = True
-            elif any(kw in text for kw in ["下载", "附件", "招标文件", "文件"]):
+            # 2. 链接文本含文件扩展名 (如 "采购需求.docx" 类型)
+            elif re.search(r"\.(?:pdf|docx?|xlsx?|zip|rar|7z|pptx?)(?:\s|$)", text, re.IGNORECASE):
+                is_attachment = True
+            # 3. URL 含公共资源平台附件特征 (如 ?accessCode= 或 gpx-public-file)
+            elif "?accesscode=" in href.lower() or "gpx-public-file" in href.lower() or "gpx-file" in href.lower():
+                is_attachment = True
+            # 4. 文本含"下载/附件/招标文件" + 文本含扩展名
+            elif any(kw in text for kw in ["下载", "附件", "招标文件"]) and \
+                 re.search(r"\.(?:pdf|docx?|xlsx?|zip|rar|7z|pptx?)", text, re.IGNORECASE):
+                is_attachment = True
+            # 5. 文本含"文件"且URL不含网页路径
+            elif any(kw in text for kw in ["下载", "附件", "招标文件", "采购需求", "工程量清单"]):
                 if ext in {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".zip", ".rar", ".7z", ".ppt", ".pptx", ""}:
                     is_attachment = True
 
@@ -1014,6 +1105,13 @@ class GgzySpider(BaseSpider):
                     href = base + "/" + href
 
             file_name = text if text and len(text) < 200 else href.split("/")[-1].split("?")[0]
+            # 如果文件名没有扩展名, 尝试从URL推断
+            if "." not in file_name:
+                ext_guess = os.path.splitext(href.split("?")[0])[1]
+                if ext_guess:
+                    file_name = file_name + ext_guess
+                else:
+                    file_name = file_name + ".bin"
             seen_urls.add(href)
             attachments.append({"url": href, "name": file_name})
 
