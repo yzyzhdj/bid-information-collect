@@ -1,4 +1,6 @@
 from flask import Blueprint, request, jsonify
+import json
+import time
 from bid_collector.web.auth import require_admin_token
 from bid_collector.web.task_manager import task_manager
 from bid_collector.db.mysql_helper import db_manager
@@ -394,5 +396,50 @@ def proxy_strategy():
         if not ok:
             return jsonify({"code": 1, "message": "strategy 必须是 per_request/per_page/per_session"})
         return jsonify({"code": 0, "message": f"已切换到 {strategy}"})
+    except Exception as e:
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@collector_bp.route("/proxy/test_fetch", methods=["POST"])
+@require_admin_token
+def proxy_test_fetch():
+    """快速测试: 用当前代理+策略, 试采 ggzy 1 页"""
+    try:
+        from bid_collector.utils.proxy import proxy_rotator
+        from bid_collector.spiders.ggzy_spider import GgzySpider
+        from bid_collector.config import REQUEST_TIMEOUT
+        sp = GgzySpider()
+        result = {
+            "proxy_enabled": proxy_rotator.is_enabled(),
+            "strategy": proxy_rotator._strategy,
+            "pool_size": len(proxy_rotator._pool),
+        }
+        # 取 1 个代理
+        p = proxy_rotator.get_proxy()
+        if p:
+            result["using_proxy"] = p.url
+        t0 = time.time()
+        # 直接调 fetch_list 走 base.request, 走代理
+        html = sp.request(sp.API_URL, method="POST", data={"PAGENUMBER": "1", "SOURCE_TYPE": "1"})
+        elapsed = round((time.time() - t0) * 1000)
+        result["latency_ms"] = elapsed
+        result["response_len"] = len(html) if html else 0
+        if html:
+            try:
+                d = json.loads(html)
+                result["code"] = d.get("code")
+                result["message"] = d.get("message", "")[:200]
+                if d.get("code") == 200:
+                    records = d.get("data", {}).get("records", [])
+                    result["records_count"] = len(records)
+                    if records:
+                        result["first_title"] = records[0].get("title", "")[:60]
+                else:
+                    result["is_rate_limit"] = d.get("code") in (800, 401, 403, 429)
+            except json.JSONDecodeError:
+                result["parse_error"] = "非 JSON 响应"
+        else:
+            result["error"] = "请求返回 None"
+        return jsonify({"code": 0, "message": "试采完成", "data": result})
     except Exception as e:
         return jsonify({"code": 1, "message": str(e)}), 500

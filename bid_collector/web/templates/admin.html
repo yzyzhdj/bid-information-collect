@@ -441,6 +441,7 @@
                 <button class="btn btn-outline" onclick="loadProxyStatus()">🔄 刷新状态</button>
                 <button class="btn btn-outline" onclick="refreshProxy()">⚡ 立即拉新IP</button>
                 <button class="btn btn-outline" onclick="testProxy()">🧪 测试连通</button>
+                <button class="btn btn-warning" onclick="testFetchGgzy()">🚀 试采 ggzy 1页</button>
                 <label style="font-size:12px;color:#6b7280;margin-left:auto;">轮换策略:</label>
                 <select id="proxyStrategySelect" onchange="setProxyStrategy()" style="padding:4px 8px;border:1px solid #d1d5db;border-radius:4px;font-size:12px;">
                     <option value="per_request">每个请求都换 (推荐)</option>
@@ -1217,6 +1218,39 @@ async function setProxyStrategy() {
         alert(res.message);
     } catch (e) {
         alert('切换失败: ' + e.message);
+    }
+}
+
+async function testFetchGgzy() {
+    const btn = event.target;
+    btn.disabled = true; btn.textContent = '⏳ 试采中...';
+    try {
+        const res = await apiPost('/admin/collector/proxy/test_fetch');
+        const d = res.data || {};
+        let html = `<div style="padding:10px;background:${d.code === 200 ? '#ecfdf5' : (d.is_rate_limit ? '#fff7ed' : '#fef2f2')};border-radius:6px;margin-bottom:8px;">`;
+        html += `<div style="margin-bottom:6px;"><strong>${d.code === 200 ? '✅ 成功' : (d.is_rate_limit ? '⚠️ 限流' : '❌ 失败')}</strong></div>`;
+        html += `<div style="font-size:12px;color:#6b7280;">`;
+        html += `代理启用: ${d.proxy_enabled ? '✓' : '✗'} | 策略: <code>${d.strategy}</code> | 池大小: ${d.pool_size}<br>`;
+        if (d.using_proxy) html += `本请求用代理: <code>${d.using_proxy}</code><br>`;
+        html += `响应大小: ${d.response_len} 字节 | 耗时: ${d.latency_ms}ms<br>`;
+        html += `API code: <strong>${d.code}</strong> ${d.message ? '| msg: ' + d.message : ''}`;
+        if (d.records_count !== undefined) html += `<br>📦 返回记录数: <strong>${d.records_count}</strong> 条`;
+        if (d.first_title) html += `<br>🏷️ 首条: ${d.first_title}`;
+        if (d.error) html += `<br>❌ 错误: ${d.error}`;
+        html += '</div></div>';
+
+        if (d.code === 200 && d.records_count > 0) {
+            html += `<div style="padding:8px;background:#f0f9ff;border-radius:6px;font-size:12px;color:#0369a1;">💡 策略有效! 可以去采集控制启动全部采集了。</div>`;
+        } else if (d.is_rate_limit) {
+            html += `<div style="padding:8px;background:#fff7ed;border-radius:6px;font-size:12px;color:#9a3412;">💡 仍被限流。建议: 1) 切换轮换策略  2) 拉新 IP  3) 等待 5 分钟后再试  4) 联系代理商确认 IP 质量</div>`;
+        }
+        // 显示在测试区域
+        const testEl = document.getElementById('proxyTestContent');
+        testEl.innerHTML = html;
+    } catch (e) {
+        alert('试采失败: ' + e.message);
+    } finally {
+        btn.disabled = false; btn.textContent = '🚀 试采 ggzy 1页';
     }
 }
 
