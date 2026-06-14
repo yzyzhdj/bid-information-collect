@@ -1,9 +1,11 @@
 """归一化历史 budget / max_price / win_amount 字段为 '万元' 格式
+智能检测: 自动跳过已经格式化正确的记录, 只更新'格式会变化'的
 用法:
     python renormalize_budget.py --dry-run
-    python renormalize_budget.py --only-dirty --yes   # 只处理未归一化的 (包含 '元' 或逗号)
-    python renormalize_budget.py --all --yes          # 处理所有
+    python renormalize_budget.py --yes              # 只更新会变化的 (推荐)
+    python renormalize_budget.py --all --yes        # 强制处理所有
     python renormalize_budget.py --field=budget --yes
+    python renormalize_budget.py --limit=50 --dry-run
 """
 import argparse
 import sys
@@ -19,8 +21,7 @@ from bid_collector.utils.extractor import format_budget_wan
 def main():
     parser = argparse.ArgumentParser(description="归一化金额字段为万元格式")
     parser.add_argument("--field", type=str, default="", help="只处理指定字段 (budget/max_price/win_amount)")
-    parser.add_argument("--only-dirty", action="store_true", help="只处理含'元'或逗号或'亿'的未归一化值")
-    parser.add_argument("--all", action="store_true", help="处理所有有金额的记录 (覆盖已有值)")
+    parser.add_argument("--all", action="store_true", help="强制处理所有 (覆盖已有值)")
     parser.add_argument("--limit", type=int, default=0, help="最多处理 N 条")
     parser.add_argument("--dry-run", action="store_true", help="只预览, 不写入")
     parser.add_argument("--yes", action="store_true", help="跳过确认")
@@ -31,7 +32,7 @@ def main():
     print("=" * 60)
     print("归一化金额字段为 '万元' 格式")
     print("=" * 60)
-    print(f"字段: {fields}, mode={'all' if args.all else 'only-dirty' if args.only_dirty else 'only-dirty(default)'}, dry_run={args.dry_run}")
+    print(f"字段: {fields}, 模式: {'all(强制)' if args.all else '智能(只更新会变化的)'}, dry_run={args.dry_run}")
     print()
 
     total_updated = 0
@@ -42,11 +43,8 @@ def main():
     for field in fields:
         print(f"\n--- 字段: {field} ---")
 
-        # 构造查询
+        # 构造查询: 默认筛选所有有值的, 然后在 Python 中判断是否需要归一化
         conditions = [f"{field} IS NOT NULL", f"{field} != ''"]
-        if not args.all:
-            # dirty: 含元/万/亿/逗号
-            conditions.append(f"({field} LIKE '%元%' OR {field} LIKE '%亿%' OR {field} LIKE '%,%' OR {field} REGEXP '[0-9]\\\\.[0-9]')")
         where_clause = "WHERE " + " AND ".join(conditions)
         limit_clause = f"LIMIT {args.limit}" if args.limit else ""
         sql = f"SELECT id, {field} AS val FROM bid_info {where_clause} ORDER BY id DESC {limit_clause}"
@@ -59,42 +57,44 @@ def main():
         print(f"  找到 {cnt} 条")
         total_total += cnt
 
+        # 先在 Python 中筛选"会变化的"记录, 避免无谓的 UPDATE
+        dirty_rows = []
+        for r in rows:
+            new = format_budget_wan(r["val"])
+            if new and new != r["val"]:
+                dirty_rows.append((r, new))
+        dirty_cnt = len(dirty_rows)
+        print(f"  扫描 {cnt} 条, 待更新 {dirty_cnt} 条 (格式会变化的)")
+        total_total += dirty_cnt
+
         if args.dry_run:
+            if not dirty_rows:
+                print(f"  (无待更新记录)")
+                continue
             print(f"  [DRY-RUN] 预览前 10 条:")
-            for r in rows[:10]:
-                new = format_budget_wan(r["val"])
-                if new != r["val"]:
-                    print(f"    [DRY] #{r['id']:3d} {r['val']!r:30s} -> {new!r}")
-                else:
-                    print(f"    [=]  #{r['id']:3d} {r['val']!r}")
+            for r, new in dirty_rows[:10]:
+                print(f"    [DRY] #{r['id']:3d} {r['val']!r:30s} -> {new!r}")
+            if dirty_cnt > 10:
+                print(f"    ... 还有 {dirty_cnt - 10} 条")
             continue
 
-        if not args.yes and cnt > 0:
-            confirm = input(f"  确认处理 {cnt} 条 {field} 记录? (yes/no): ").strip().lower()
+        if not args.yes and dirty_cnt > 0:
+            confirm = input(f"  确认更新 {dirty_cnt} 条 {field} 记录? (yes/no): ").strip().lower()
             if confirm not in ("yes", "y"):
                 print(f"  跳过 {field}")
                 continue
 
         updated = 0
-        unchanged = 0
         failed = 0
         start = time.time()
 
-        for i, r in enumerate(rows):
+        for i, (r, new) in enumerate(dirty_rows):
             if i % 100 == 0 and i > 0:
                 elapsed = time.time() - start
                 speed = i / elapsed if elapsed > 0 else 0
-                print(f"  [{i}/{cnt}] ({speed:.0f} 条/秒)")
+                print(f"  [{i}/{dirty_cnt}] ({speed:.0f} 条/秒)")
 
             old = r["val"]
-            new = format_budget_wan(old)
-            if new == old:
-                unchanged += 1
-                continue
-            if not new:
-                failed += 1
-                continue
-
             try:
                 db_manager.execute(
                     f"UPDATE bid_info SET {field} = %s WHERE id = %s",
@@ -108,6 +108,7 @@ def main():
                 print(f"  [ERR] #{r['id']} 失败: {e}")
 
         elapsed = time.time() - start
+        unchanged = cnt - updated
         print(f"  完成 {field}: {updated} 更新 / {unchanged} 未变 / {failed} 失败 / 耗时 {elapsed:.1f}s")
         total_updated += updated
         total_unchanged += unchanged
