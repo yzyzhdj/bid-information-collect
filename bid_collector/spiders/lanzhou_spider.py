@@ -387,12 +387,16 @@ class LanzhouSpider(BaseSpider):
         if m:
             info["代理机构"] = m.group(1).strip()
 
+        budget_keys_alt = (
+            r"(?:招标控制价|合同预估价|投标最高限价|最高投标限价|采购预算|项目总预算"
+            r"|预算金额|项目预算|最高限价|投资额|预算|项目总投资|估算总投资|概算|控制价|估算价|合同价格|限价)"
+        )
         m = re.search(
-            r"(?:合同预估价|投资额|预算|项目总投资|估算总投资|概算|控制价|预算金额)[：:]*\s*([\d,.]+\s*万?元?)",
+            budget_keys_alt + r"[：:]*\s*(?:人民币|RMB|￥)?\s*([\d,.]+\s*万?元?)",
             text,
         )
         if m:
-            info["投资额"] = m.group(1).strip()
+            info["投资额"] = re.sub(r"\s+", "", m.group(1).strip())
         elif api_detail.get("investment"):
             info["投资额"] = api_detail.get("investment")
 
@@ -599,11 +603,13 @@ class LanzhouSpider(BaseSpider):
             info["代理机构"] = m.group(1).strip()[:300]
 
         m = re.search(
-            r"(?:预算|投资额|项目总投资|估算总投资|概算|控制价|预算金额|最高限价)[：:]*\s*([\d,.]+\s*万?元?)",
+            r"(?:招标控制价|投标最高限价|最高投标限价|采购预算|项目总预算"
+            r"|预算|投资额|项目总投资|估算总投资|概算|控制价|预算金额|最高限价|限价)"
+            r"[：:]*\s*(?:人民币|RMB|￥)?\s*([\d,.]+\s*万?元?)",
             text,
         )
         if m:
-            info["投资额"] = m.group(1).strip()
+            info["投资额"] = re.sub(r"\s+", "", m.group(1).strip())
 
         m = re.search(r"(?:招标方式|采购方式)[：:]\s*(.+?)(?:\n|$)", text)
         if m:

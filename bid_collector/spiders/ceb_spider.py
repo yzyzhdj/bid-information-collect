@@ -194,9 +194,17 @@ class CebSpider(BaseSpider):
         if m:
             result["agent_contact"] = m.group(1).strip()
 
-        m = re.search(r"(?:预算金额|项目预算|最高限价|预算)[：:]\s*([\d,]+\.?\d*\s*万?元)", text)
+        # 兼容: 控制价/最高限价/预算金额/招标控制价/采购预算 等多种键名 + "人民币" / "RMB" / "￥" 前缀
+        budget_keys_alt = (
+            r"(?:招标控制价|投标最高限价|最高投标限价|采购预算|项目总预算"
+            r"|预算金额|项目预算|最高限价|预算|投资额|控制价|估算价|合同价格|概算|限价)"
+        )
+        m = re.search(
+            budget_keys_alt + r"[：:]\s*(?:人民币|RMB|￥)?\s*([\d,]+\.?\d*\s*万?元?)",
+            text,
+        )
         if m:
-            result["budget"] = m.group(1).strip()
+            result["budget"] = re.sub(r"\s+", "", m.group(1).strip())
 
         m = re.search(r"(?:中标|成交).{0,4}金额[：:]*\s*\n?\s*([\d,]+\.?\d*\s*元)", text)
         if not result.get("budget") and m:

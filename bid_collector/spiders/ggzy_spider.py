@@ -753,15 +753,27 @@ class GgzySpider(BaseSpider):
             if result.get("agent_contact"):
                 result["agent_contact"] = result["agent_contact"] + " " + phone
 
-        budget_keys = ["预算金额", "项目预算", "最高限价", "投标最高限价", "控制价", "投资额", "估算价", "合同价格", "概算"]
+        budget_keys = [
+            "预算金额", "项目预算", "最高限价", "投标最高限价", "控制价",
+            "招标控制价", "采购预算", "项目总预算", "投资额", "估算价",
+            "合同价格", "概算", "最高投标限价", "控制价(元)", "最高控制价",
+        ]
         for key in budget_keys:
             if key in table_data and not result.get("budget"):
                 val = table_data[key]
-                m = re.search(r"([\d\s,]+\.?\d*\s*万?元?)", val)
+                # 容忍 "人民币" / "RMB" / "￥" 前缀, 兼容 "40.82万元" / "408200元" / "￥40.82万"
+                # 注意: 必须先匹配 "万元" 再匹配 "万", 否则会截断
+                m = re.search(
+                    r"[\d.,]+\s*(?:万元|万|元)(?:\s*整)?|人民币\s*[\d.,]+\s*(?:万元|万|元)?|￥\s*[\d.,]+\s*(?:万元|万|元)?",
+                    val
+                )
                 if m:
-                    result["budget"] = re.sub(r"\s+", "", m.group(1).strip())
+                    result["budget"] = re.sub(r"\s+", "", m.group(0).strip())
                 else:
-                    result["budget"] = val
+                    # 兜底: 提取首个数字部分
+                    m2 = re.search(r"[\d.,]+", val)
+                    if m2:
+                        result["budget"] = m2.group(0).strip()
 
         method_keys = ["招标方式", "采购方式"]
         for key in method_keys:
@@ -899,12 +911,24 @@ class GgzySpider(BaseSpider):
                 result[key] = re.sub(r'[（(]\s*$', '', result[key])
 
         if not existing.get("budget"):
+            # 关键模式: 键名后是"人民币" / "RMB" / "￥" / 直接数字 都要能匹配
+            budget_keys_alt = (
+                r"(?:招标控制价|投标最高限价|最高投标限价|采购预算|项目总预算"
+                r"|预算金额|项目预算|最高限价|预算|投资额|控制价|估算价|合同价格|概算|限价)"
+            )
+            # 注意: "万元" 必须先于 "万", 否则会截断
+            value_unit = r"(?:万元|万|元)(?:\s*整)?"
             patterns = [
-                r"(?:投标最高限价|预算金额|项目预算|最高限价|预算|投资额|控制价|估算价|合同价格|概算)[：:]\s*([\d\s,]+\.?\d*\s*万?元?)",
-                r"(?:投标最高限价|预算金额|项目预算|最高限价|预算|投资额|控制价|估算价|合同价格|概算)[：:]\s*[\s\n]*([\d\s,]+\.?\d*\s*万?元?)",
-                r"投资额约\s*([\d\s,]+万元)",
-                r"投资约\s*([\d\s,]+万元)",
-                r"项目投资[^：:]*?([\d\s,]+万元)",
+                # 标准格式: 控制价：人民币40.82万元 / 控制价：40.82万元 / 控制价:￥40.82万
+                budget_keys_alt + r"[：:]\s*(?:人民币|RMB|￥)?\s*([\d.,]+\s*" + value_unit + r")",
+                # 控制价\n：\n人民币\n40.82万元
+                budget_keys_alt + r"[：:]?\s*\n?\s*(?:人民币|RMB|￥)?\s*([\d.,]+\s*" + value_unit + r")",
+                # 投资额约 1234万元
+                r"投资额约\s*([\d.,]+\s*万元)",
+                r"投资约\s*([\d.,]+\s*万元)",
+                r"项目投资[^：:]*?([\d.,]+\s*万元)",
+                # 控制价(元)：408200
+                budget_keys_alt + r"\(元\)[：:]?\s*([\d.,]+\s*元?)",
             ]
             for pattern in patterns:
                 m = re.search(pattern, text)
