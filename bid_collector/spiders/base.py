@@ -232,6 +232,19 @@ class BaseSpider(ABC):
                 logger.debug(f"[{self.name}] 分类失败, 设为'其他': {e}")
                 bid_data["category"] = "其他"
 
+        # 金额字段统一为 '万元' 格式 (110万元 / 0.54万元 / 0.55555万元)
+        try:
+            from bid_collector.utils.extractor import format_budget_wan
+            for money_field in ("budget", "max_price", "win_amount"):
+                val = bid_data.get(money_field)
+                if val:
+                    formatted = format_budget_wan(val)
+                    if formatted and formatted != val:
+                        logger.debug(f"[{self.name}] {money_field}: {val!r} -> {formatted!r}")
+                        bid_data[money_field] = formatted
+        except Exception as e:
+            logger.debug(f"[{self.name}] 金额归一化失败: {e}")
+
         sql_params = {f: bid_data.get(f) for f in BID_INFO_FIELDS}
         placeholders = ", ".join([f"%({f})s" for f in BID_INFO_FIELDS])
         fields_str = ", ".join([f"`{f}`" for f in BID_INFO_FIELDS])
