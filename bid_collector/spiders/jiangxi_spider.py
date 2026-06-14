@@ -126,9 +126,8 @@ class JiangxiSpider(BaseSpider):
             "noWd": True,
         }
         try:
-            resp = self.session.post(API_URL, json=param, timeout=REQUEST_TIMEOUT, verify=False)
-            resp.encoding = "utf-8"
-            return resp.text
+            # 走 self.request() 自动应用代理 + 完整 headers + 限流重试
+            return self.request(API_URL, method="POST", json=param, verify=False, encoding="utf-8")
         except Exception as e:
             logger.error(f"[{self.name}] 请求API失败: {e}")
             return None
@@ -169,13 +168,8 @@ class JiangxiSpider(BaseSpider):
         """访问详情页获取完整 HTML"""
         if not url:
             return None
-        try:
-            resp = self.session.get(url, timeout=REQUEST_TIMEOUT, verify=False)
-            resp.encoding = "utf-8"
-            return resp.text
-        except Exception as e:
-            logger.error(f"[{self.name}] 请求详情页失败: {url}, 错误: {e}")
-            return None
+        # 走 self.request() 自动应用代理 + 完整 headers + 限流重试
+        return self.request(url, verify=False, encoding="utf-8")
 
     def parse_detail(self, html, url):
         """解析详情页：完整内容位于 div.text 区域，字段信息以"1.采购人信息 名称：xxx"形式存在"""

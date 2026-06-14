@@ -223,21 +223,21 @@ class LanzhouSpider(BaseSpider):
         }
 
         try:
-            resp = self.session.post(
-                SEARCH_API,
-                json=param,
-                headers=self.search_headers,
-                timeout=30,
-                verify=True,
+            # 走 self.request() 自动应用代理 + 完整 headers + 限流重试
+            # 但 search_headers 包含 Content-Type=application/json, 用 json=param
+            html = self.request(
+                SEARCH_API, method="POST", json=param, encoding="utf-8"
             )
-            if resp.status_code == 200:
-                result = resp.json()
-                data = result.get("result", {})
+            if not html:
+                return 0, []
+            result = json.loads(html)
+            if result.get("code") == 200 and result.get("result"):
+                data = result["result"]
                 total = int(data.get("totalcount", 0))
                 records = data.get("records", [])
                 return total, records
             else:
-                logger.warning(f"[{self.name}] 搜索API返回 {resp.status_code}: {resp.text[:200]}")
+                logger.warning(f"[{self.name}] 搜索API返回 code={result.get('code')}: {html[:200]}")
         except Exception as e:
             logger.error(f"[{self.name}] 搜索API请求失败: {e}")
         return 0, []

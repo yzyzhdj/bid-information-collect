@@ -71,9 +71,8 @@ class CebSpider(BaseSpider):
             "end_date": kwargs.get("end_date", ""),
         }
         try:
-            resp = self.session.post(self.API_URL, data=data, timeout=30)
-            resp.encoding = "utf-8"
-            return resp.text
+            # 走 self.request() 自动应用代理 + 完整 headers + 限流重试
+            return self.request(self.API_URL, method="POST", data=data, encoding="utf-8")
         except Exception as e:
             logger.error(f"[{self.name}] 请求列表失败: {e}")
             return None

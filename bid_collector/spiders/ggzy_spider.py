@@ -124,15 +124,10 @@ class GgzySpider(BaseSpider):
         if deal_stage:
             form_data["DEAL_STAGE"] = deal_stage
 
-        try:
-            resp = self.session.post(
-                self.API_URL, data=form_data, timeout=REQUEST_TIMEOUT, verify=False
-            )
-            resp.encoding = "utf-8"
-            return resp.text
-        except Exception as e:
-            logger.error(f"[{self.name}] 请求列表API失败: {e}")
-            return None
+        # 走 self.request() 自动应用代理 + 完整 headers + 限流重试
+        return self.request(
+            self.API_URL, method="POST", data=form_data, verify=False
+        )
 
     def fetch_detail(self, url):
         if not url.startswith("http"):

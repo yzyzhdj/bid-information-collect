@@ -127,7 +127,7 @@ class BaseSpider(ABC):
     def parse_detail(self, html, url):
         pass
 
-    def request(self, url, method="GET", params=None, data=None, encoding=None, verify=True, force_new_proxy=False):
+    def request(self, url, method="GET", params=None, data=None, json=None, encoding=None, verify=True, force_new_proxy=False):
         """统一请求方法, 失败时自动换IP重试 (若启用代理)"""
         from urllib.parse import urlparse
         from bid_collector.config import REFERERS
@@ -154,10 +154,14 @@ class BaseSpider(ABC):
                 kwargs = dict(params=params, timeout=REQUEST_TIMEOUT, verify=verify)
                 if proxies:
                     kwargs["proxies"] = proxies
+                if json is not None:
+                    kwargs["json"] = json
+                elif data is not None:
+                    kwargs["data"] = data
                 if method == "GET":
                     resp = sess.get(url, **kwargs)
                 else:
-                    resp = sess.post(url, data=data, **kwargs)
+                    resp = sess.post(url, **kwargs)
 
                 if encoding:
                     resp.encoding = encoding
