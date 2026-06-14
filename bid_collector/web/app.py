@@ -85,6 +85,7 @@ def get_bids():
         keyword = request.args.get("keyword", "").strip()
         source = request.args.get("source", "").strip()
         bid_type = request.args.get("bid_type", "").strip()
+        category = request.args.get("category", "").strip()
         notice_nature = request.args.get("notice_nature", "").strip()
         bidding_method = request.args.get("bidding_method", "").strip()
         province = request.args.get("province", "").strip()
@@ -119,6 +120,10 @@ def get_bids():
             conditions.append("b.bid_type = %s")
             params.append(bid_type)
 
+        if category:
+            conditions.append("b.category = %s")
+            params.append(category)
+
         if notice_nature:
             conditions.append("b.notice_nature = %s")
             params.append(notice_nature)
@@ -148,7 +153,7 @@ def get_bids():
             SELECT b.id, b.source, b.title, b.url, b.buyer, b.buyer_contact,
                    b.agent, b.agent_contact, b.deadline, b.budget,
                    b.publish_date, b.bidding_method, b.supervisor,
-                   b.notice_nature, b.bid_type, b.open_bid_time, b.created_at,
+                   b.notice_nature, b.bid_type, b.category, b.open_bid_time, b.created_at,
                    b.province, b.city, b.parent_id, b.winner, b.win_amount,
                    CASE WHEN b.transaction_result IS NOT NULL AND b.transaction_result != '' THEN 1 ELSE 0 END as has_result,
                    CASE WHEN b.correction_content IS NOT NULL AND b.correction_content != '' THEN 1 ELSE 0 END as has_correction
@@ -245,6 +250,14 @@ def get_filters():
         provinces = db_manager.query_all(
             "SELECT DISTINCT province FROM bid_info WHERE province IS NOT NULL AND province != '' ORDER BY province"
         )
+        categories = db_manager.query_all(
+            "SELECT DISTINCT category FROM bid_info WHERE category IS NOT NULL AND category != '' ORDER BY category"
+        )
+        # 各分类数量统计
+        category_stats = db_manager.query_all(
+            "SELECT category, COUNT(*) as cnt FROM bid_info WHERE category IS NOT NULL AND category != '' GROUP BY category"
+        )
+        stats = {r["category"]: r["cnt"] for r in category_stats}
 
         return jsonify({
             "code": 0,
@@ -253,6 +266,8 @@ def get_filters():
                 "notice_natures": [r["notice_nature"] for r in notice_natures],
                 "bidding_methods": [r["bidding_method"] for r in methods],
                 "provinces": [r["province"] for r in provinces],
+                "categories": [r["category"] for r in categories],
+                "category_stats": stats,
             },
         })
     except Exception as e:

@@ -108,6 +108,7 @@ def migrate_bid_info_columns():
         ("buyer_address",  "ALTER TABLE bid_info ADD COLUMN `buyer_address` VARCHAR(300) DEFAULT NULL COMMENT '采购人地址' AFTER `buyer_contact`", "采购人地址"),
         ("agent_address",  "ALTER TABLE bid_info ADD COLUMN `agent_address` VARCHAR(300) DEFAULT NULL COMMENT '代理机构地址' AFTER `agent_contact`", "代理机构地址"),
         ("max_price",      "ALTER TABLE bid_info ADD COLUMN `max_price` VARCHAR(200) DEFAULT NULL COMMENT '最高限价' AFTER `budget`",   "最高限价"),
+        ("category",       "ALTER TABLE bid_info ADD COLUMN `category` VARCHAR(20) DEFAULT NULL COMMENT '采购分类(工程类/服务类/货物类/其他)' AFTER `bid_type`",  "采购分类"),
     ]
 
     conn = None
@@ -164,6 +165,16 @@ def migrate_bid_info_columns():
                 report.setdefault("indexes", []).append("idx_parent_id")
         except Exception as e:
             logger.debug(f"idx_parent_id 索引检查: {e}")
+
+        # category 索引 (用于过滤)
+        try:
+            cursor.execute("SHOW INDEX FROM bid_info WHERE Key_name = 'idx_category'")
+            if not cursor.fetchone():
+                cursor.execute("ALTER TABLE bid_info ADD KEY `idx_category` (`category`)")
+                conn.commit()
+                report.setdefault("indexes", []).append("idx_category")
+        except Exception as e:
+            logger.debug(f"idx_category 索引检查: {e}")
     except Exception as e:
         report["errors"].append(f"连接失败: {e}")
         logger.error(f"migrate_bid_info_columns 失败: {e}")
@@ -217,6 +228,7 @@ def init_database():
                     `supervisor` VARCHAR(300) DEFAULT NULL COMMENT '监管部门',
                     `notice_nature` VARCHAR(100) DEFAULT NULL COMMENT '公告性质',
                     `bid_type` VARCHAR(50) DEFAULT NULL COMMENT '公告类型',
+                    `category` VARCHAR(20) DEFAULT NULL COMMENT '采购分类(工程类/服务类/货物类/其他)',
                     `open_bid_time` VARCHAR(200) DEFAULT NULL COMMENT '开标时间',
                     `province` VARCHAR(50) DEFAULT NULL COMMENT '省份',
                     `city` VARCHAR(100) DEFAULT NULL COMMENT '城市',
@@ -230,6 +242,7 @@ def init_database():
                     UNIQUE KEY `uk_url_hash` (`url_hash`),
                     KEY `idx_source` (`source`),
                     KEY `idx_bid_type` (`bid_type`),
+                    KEY `idx_category` (`category`),
                     KEY `idx_publish_date` (`publish_date`),
                     KEY `idx_buyer` (`buyer`(191)),
                     KEY `idx_bidding_method` (`bidding_method`),

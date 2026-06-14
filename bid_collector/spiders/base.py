@@ -36,7 +36,7 @@ def clean_content(soup_or_element):
 BID_INFO_FIELDS = [
     "source", "title", "url", "buyer", "buyer_contact", "agent",
     "agent_contact", "deadline", "budget", "publish_date",
-    "bidding_method", "supervisor", "notice_nature", "bid_type",
+    "bidding_method", "supervisor", "notice_nature", "bid_type", "category",
     "open_bid_time", "province", "city", "project_number", "content", "transaction_result",
     "correction_content", "open_bid_record", "url_hash", "parent_id",
     "winner", "win_amount", "winner_contact", "industry", "buyer_type", "doc_get_time",
@@ -216,6 +216,21 @@ class BaseSpider(ABC):
         for field in BID_INFO_FIELDS:
             if field not in bid_data:
                 bid_data[field] = None
+
+        # 自动分类 (工程类/服务类/货物类/其他)
+        if not bid_data.get("category"):
+            try:
+                from bid_collector.utils.classifier import classify_bid_category
+                bid_data["category"] = classify_bid_category(
+                    title=bid_data.get("title", ""),
+                    content=bid_data.get("content", ""),
+                    bid_type=bid_data.get("bid_type", ""),
+                    industry=bid_data.get("industry", ""),
+                    buyer_type=bid_data.get("buyer_type", ""),
+                )
+            except Exception as e:
+                logger.debug(f"[{self.name}] 分类失败, 设为'其他': {e}")
+                bid_data["category"] = "其他"
 
         sql_params = {f: bid_data.get(f) for f in BID_INFO_FIELDS}
         placeholders = ", ".join([f"%({f})s" for f in BID_INFO_FIELDS])

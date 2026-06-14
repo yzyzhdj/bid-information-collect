@@ -129,7 +129,7 @@
             <div class="filter-group"><label>省份</label><select id="province"><option value="">全部省份</option></select></div>
             <div class="filter-group"><label>城市</label><select id="city"><option value="">全部城市</option></select></div>
             <div class="filter-group"><label>数据来源</label><select id="source"><option value="">全部来源</option></select></div>
-            <div class="filter-group"><label>采购分类</label><select id="bidType"><option value="">全部分类</option><option value="工程类">工程类</option><option value="服务类">服务类</option><option value="货物类">货物类</option><option value="其它类">其它类</option></select></div>
+            <div class="filter-group"><label>采购分类</label><select id="category"><option value="">全部分类</option><option value="工程类">工程类</option><option value="服务类">服务类</option><option value="货物类">货物类</option><option value="其他">其他</option></select></div>
             <div class="filter-group"><label>公告类型</label><select id="noticeNature"><option value="">全部类型</option></select></div>
             <div class="filter-group"><label>招标方式</label><select id="biddingMethod"><option value="">全部方式</option></select></div>
             <button class="btn btn-primary" onclick="doSearch()">搜索</button>
@@ -211,7 +211,7 @@
                 province: document.getElementById('province').value,
                 city: document.getElementById('city').value,
                 source: document.getElementById('source').value,
-                bid_type: document.getElementById('bidType').value,
+                category: document.getElementById('category').value,
                 notice_nature: document.getElementById('noticeNature').value,
                 bidding_method: document.getElementById('biddingMethod').value,
             });
@@ -228,15 +228,19 @@
                     const isPlan = b.notice_nature === '招标计划';
                     const cardStyle = isResult ? 'border-left-color: #34a853;' : (isPlan ? 'border-left-color: #fbbc04;' : '');
                     const titlePrefix = isResult ? '🏆 ' : '';
+                    const cat = b.category || '';
+                    const catColor = cat === '工程类' ? '#f57c00' : (cat === '服务类' ? '#1976d2' : (cat === '货物类' ? '#388e3c' : (cat === '其他' ? '#757575' : '')));
+                    const catBadge = cat ? `<span class="tag" style="background:${catColor};color:#fff;font-weight:600;">${esc(cat)}</span>` : '';
                     return `<div class="bid-card" style="${cardStyle}" onclick="showDetail(${b.id})">
                         <div class="bid-title">${titlePrefix}${esc(b.title)}</div>
                         <div class="bid-meta">
                             <span class="tag tag-source">${esc(b.source)}</span>
+                            ${catBadge}
                             ${b.bid_type ? `<span class="tag ${getTagClass(b.bid_type)}">${esc(b.bid_type)}</span>` : ''}
                             ${b.bidding_method ? `<span class="tag tag-method">${esc(b.bidding_method)}</span>` : ''}
                             ${b.province ? `<span>📍 ${esc(b.province)}${b.city ? ' ' + esc(b.city) : ''}</span>` : ''}
                             ${isResult && b.winner ? `<span>🏆 ${esc(b.winner)}</span>` : ''}
-                            ${isResult && b.win_amount ? `<span>� ${esc(b.win_amount)}</span>` : ''}
+                            ${isResult && b.win_amount ? `<span>💰 ${esc(b.win_amount)}</span>` : ''}
                             ${!isResult && b.buyer ? `<span>🏢 ${esc(b.buyer)}</span>` : ''}
                             ${!isResult && b.budget ? `<span>💰 ${esc(b.budget)}</span>` : ''}
                             ${!isResult && b.deadline ? `<span>⏰ 截止: ${esc(b.deadline)}</span>` : ''}
@@ -328,6 +332,7 @@
                 let html = `<h2>${isResult ? '🏆 ' : ''}${esc(d.title)}</h2>
                 <div class="detail-grid">
                     <div class="detail-item"><div class="dl">数据来源</div><div class="dv">${esc(d.source)}</div></div>
+                    <div class="detail-item"><div class="dl">采购分类</div><div class="dv">${(() => { const c=d.category||''; const cl=c==='工程类'?'#f57c00':c==='服务类'?'#1976d2':c==='货物类'?'#388e3c':c==='其他'?'#757575':''; return c?`<span class="tag" style="background:${cl};color:#fff;font-weight:600;">${esc(c)}</span>`:'-'; })()}</div></div>
                     <div class="detail-item"><div class="dl">公告类型</div><div class="dv">${esc(d.bid_type||'-')}</div></div>
                     <div class="detail-item"><div class="dl">公告性质</div><div class="dv">${esc(d.notice_nature||'-')}</div></div>
                     <div class="detail-item"><div class="dl">招标方式</div><div class="dv">${esc(d.bidding_method||'-')}</div></div>
