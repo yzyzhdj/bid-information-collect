@@ -33,6 +33,50 @@ def clean_content(soup_or_element):
     return html.strip()
 
 
+# 匹配任何 HTML 标签 (<...>) 和 HTML 实体 (&xxx;)
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_HTML_ENTITY_RE = re.compile(r"&[a-zA-Z]+;|&#\d+;")
+
+
+def clean_title(title):
+    """从标题中剥离 HTML 标签和实体, 提取纯文本
+
+    Examples:
+        >>> clean_title('<body><div><b>招标公告</b></div></body>')
+        '招标公告'
+        >>> clean_title('<span class="x">第一章 招标</span> ')
+        '第一章 招标'
+        >>> clean_title('正常标题')
+        '正常标题'
+    """
+    if not title:
+        return title
+
+    s = str(title)
+
+    # 用 BeautifulSoup 解析 (最稳, 处理嵌套/属性)
+    try:
+        from bs4 import BeautifulSoup
+        s = BeautifulSoup(s, "lxml").get_text(separator="", strip=True)
+    except Exception:
+        # 退化: regex 强剥
+        s = _HTML_TAG_RE.sub("", s)
+        s = _HTML_ENTITY_RE.sub("", s)
+
+    # 压缩空白
+    s = re.sub(r"\s+", " ", s).strip()
+
+    return s if s else title
+
+
+def has_html_in_title(title):
+    """检查标题是否仍含有 HTML 标签/实体 (未被正确清理)"""
+    if not title:
+        return False
+    s = str(title)
+    return bool(_HTML_TAG_RE.search(s) or _HTML_ENTITY_RE.search(s))
+
+
 BID_INFO_FIELDS = [
     "source", "title", "url", "buyer", "buyer_contact", "agent",
     "agent_contact", "deadline", "budget", "publish_date",
@@ -206,6 +250,17 @@ class BaseSpider(ABC):
         if "国土成交" in title:
             logger.info(f"[{self.name}] 跳过国土成交类型: {title[:30]}")
             return False
+
+        # 最后一道防线: 强制清理 title 中的 HTML (防止采集器未清理)
+        if has_html_in_title(title):
+            cleaned = clean_title(title)
+            if cleaned and 4 <= len(cleaned) <= 200:
+                logger.debug(f"[{self.name}] title 含HTML, 已清理: {title[:50]} -> {cleaned[:50]}")
+                title = cleaned
+                bid_data["title"] = title
+            else:
+                logger.info(f"[{self.name}] title 含HTML且清理后无效, 跳过: {title[:50]}")
+                return False
 
         bid_data["url_hash"] = url_hash
         if "source" not in bid_data:
@@ -458,6 +513,9 @@ class BaseSpider(ABC):
         # 1. 标题过滤
         if not title:
             return True, "标题为空"
+        # 含 HTML 标签/实体 (未被清理)
+        if has_html_in_title(title):
+            return True, f"标题含HTML标签: {title[:50]}"
         if title in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"):
             return True, f"标题是占位数字 ({title})"
         if title.isdigit():

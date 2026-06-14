@@ -286,7 +286,10 @@ class GgzySpider(BaseSpider):
         checked = 0
         recent_lines = []
         for line in lines:
-            line = line.strip()
+            # 关键: 提取标题前先剥掉 HTML 标签 (content_text 可能是 HTML)
+            from bid_collector.spiders.base import clean_title
+            plain_line = clean_title(line)
+            line = plain_line.strip() if plain_line else line.strip()
             if not line:
                 continue
             if line.startswith("【表格】") or line.startswith("【/表格】"):
