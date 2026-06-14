@@ -375,148 +375,45 @@ class BaseSpider(ABC):
             logger.error(f"[{self.name}] 保存标段失败: {e}")
 
     def _save_attachments(self, bid_id, attachments):
+        """仅保存附件链接, 不下载文件到本地.
+        local_path 留空, 前端通过 att.local_path 是否为 null 来切换"本地下载/外链"显示"""
         if not attachments:
             return
-        os.makedirs(ATTACHMENT_DIR, exist_ok=True)
-        today = datetime.now().strftime("%Y-%m-%d")
-        date_dir = os.path.join(ATTACHMENT_DIR, today)
-        os.makedirs(date_dir, exist_ok=True)
-
         saved_count = 0
         for att in attachments:
             original_url = att.get("url", "")
             file_name = att.get("name", "")
             if not original_url:
                 continue
-
             if not file_name:
-                file_name = original_url.split("/")[-1].split("?")[0]
-                if not file_name or len(file_name) > 200:
-                    file_name = f"attachment_{saved_count + 1}"
+                file_name = original_url.split("/")[-1].split("?")[0] or "link"
 
             ext = os.path.splitext(file_name)[1].lower()
             if ext and ext not in ATTACHMENT_EXTENSIONS:
                 continue
-
             file_type = ext.lstrip(".") if ext else None
-            local_rel_path = None
-            file_size = None
-            download_ok = False
-
-            base_name = f"{bid_id}_{file_name}"
-            local_path = os.path.join(date_dir, base_name)
-            base, ext_part = os.path.splitext(local_path)
-            counter = 1
-            while os.path.exists(local_path):
-                local_path = f"{base}_{counter}{ext_part}"
-                counter += 1
-
-            clean_url = original_url.strip()
-            if clean_url.endswith(',') or clean_url.endswith('，'):
-                clean_url = clean_url[:-1]
-            clean_url = clean_url.replace(',"', '"').replace('，"', '"')
-            if '?' in clean_url:
-                parts = clean_url.split('?')
-                params = parts[1]
-                param_list = []
-                for param in params.split('&'):
-                    if '=' in param:
-                        key, val = param.split('=', 1)
-                        val = val.rstrip(',').rstrip('，')
-                        param_list.append(f"{key}={val}")
-                    else:
-                        param_list.append(param)
-                clean_url = f"{parts[0]}?{'&'.join(param_list)}"
-            for attempt in range(3):
-                try:
-                    if "download.ccgp.gov.cn" in clean_url:
-                        download_url = clean_url.replace("http://download.ccgp.gov.cn", "https://oss.ccgp.gov.cn")
-                        download_url = download_url.replace("http://oss.ccgp.gov.cn", "https://oss.ccgp.gov.cn")
-                        ccgp_headers = {
-                            "Referer": "https://www.ccgp.gov.cn/",
-                            "Origin": "https://www.ccgp.gov.cn",
-                            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,image/apng,*/*;q=0.8",
-                            "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
-                            "Accept-Encoding": "gzip, deflate, br",
-                            "Connection": "keep-alive",
-                            "Upgrade-Insecure-Requests": "1",
-                            "Sec-Ch-Ua": "\"Not/A)Brand\";v=\"8\", \"Chromium\";v=\"126\", \"Google Chrome\";v=\"126\"",
-                            "Sec-Ch-Ua-Mobile": "?0",
-                            "Sec-Ch-Ua-Platform": "\"Windows\"",
-                            "Sec-Fetch-Dest": "document",
-                            "Sec-Fetch-Mode": "navigate",
-                            "Sec-Fetch-Site": "same-site",
-                            "Sec-Fetch-User": "?1",
-                        }
-                        download_session = requests.Session()
-                        download_session.headers.update(ccgp_headers)
-                        download_session.mount("https://", requests.adapters.HTTPAdapter(max_retries=2))
-                        resp = download_session.get(
-                            download_url, timeout=60, stream=True, verify=False
-                        )
-                    else:
-                        resp = self.session.get(
-                            clean_url, timeout=60, stream=True, verify=False
-                        )
-                    resp.raise_for_status()
-                    content_type = resp.headers.get("Content-Type", "")
-                    if not file_type:
-                        if "pdf" in content_type:
-                            file_type = "pdf"
-                        elif "word" in content_type or "msword" in content_type:
-                            file_type = "docx"
-                        elif "excel" in content_type or "spreadsheet" in content_type:
-                            file_type = "xlsx"
-                        elif "zip" in content_type:
-                            file_type = "zip"
-                        else:
-                            file_type = "unknown"
-
-                    with open(local_path, "wb") as f:
-                        for chunk in resp.iter_content(chunk_size=8192):
-                            f.write(chunk)
-                    file_size = os.path.getsize(local_path)
-                    local_rel_path = os.path.relpath(local_path, ATTACHMENT_DIR).replace("\\", "/")
-                    download_ok = True
-                    break
-                except Exception as e:
-                    logger.warning(f"[{self.name}] 下载附件失败(第{attempt+1}次): {clean_url}, 错误: {e}")
-                    if os.path.exists(local_path):
-                        os.remove(local_path)
-                    time.sleep(3 * (attempt + 1))
-
-            if download_ok:
-                saved_count += 1
-                logger.debug(f"[{self.name}] 下载附件: {file_name} ({file_size} bytes)")
-            else:
-                logger.info(f"[{self.name}] 附件下载失败，仅保存链接: {file_name}")
-                if os.path.exists(local_path):
-                    os.remove(local_path)
 
             att_data = {
                 "bid_id": bid_id,
-                "file_name": os.path.basename(local_path) if download_ok else file_name,
+                "file_name": file_name,
                 "original_url": original_url,
-                "local_path": local_rel_path,
-                "file_size": file_size,
+                "local_path": None,        # 不下载
+                "file_size": None,         # 不下载
                 "file_type": file_type,
             }
             for field in BID_ATTACHMENT_FIELDS:
                 if field not in att_data:
                     att_data[field] = None
-
             placeholders = ", ".join([f"%({f})s" for f in BID_ATTACHMENT_FIELDS])
             fields_str = ", ".join([f"`{f}`" for f in BID_ATTACHMENT_FIELDS])
             sql = f"INSERT INTO bid_attachment ({fields_str}) VALUES ({placeholders})"
             try:
                 db_manager.execute(sql, att_data)
+                saved_count += 1
             except Exception as e:
-                logger.error(f"[{self.name}] 保存附件记录失败: {e}")
-
+                logger.error(f"[{self.name}] 保存附件记录失败: {file_name}, 错误: {e}")
         if saved_count:
-            logger.info(f"[{self.name}] 共下载 {saved_count}/{len(attachments)} 个附件")
-        else:
-            logger.info(f"[{self.name}] 发现 {len(attachments)} 个附件，均下载失败，已保存链接")
+            logger.debug(f"[{self.name}] 保存 {saved_count} 个附件链接")
 
     def _should_skip_item(self, item, detail_text=None):
         """统一过滤: 返回 (skip: bool, reason: str)

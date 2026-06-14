@@ -93,6 +93,8 @@
         .att-size { font-size: 12px; color: #888; white-space: nowrap; }
         .att-type { display: inline-block; padding: 2px 6px; border-radius: 3px; font-size: 11px; font-weight: 600; background: #e8f0fe; color: #1a73e8; text-transform: uppercase; }
         .att-status { display: inline-block; padding: 2px 6px; border-radius: 3px; font-size: 11px; font-weight: 600; background: #fef7e0; color: #ea8600; }
+        .att-copy { background: transparent; border: 1px solid #dadce0; border-radius: 4px; padding: 2px 6px; cursor: pointer; font-size: 12px; color: #5f6368; transition: all .15s; }
+        .att-copy:hover { background: #f1f3f4; border-color: #1a73e8; color: #1a73e8; }
         .btn-link { display: inline-block; margin-top: 16px; color: #1a73e8; text-decoration: none; font-size: 14px; }
         .btn-link:hover { text-decoration: underline; }
         .loading { text-align: center; padding: 60px; color: #888; font-size: 15px; }
@@ -288,17 +290,18 @@
                 html += `<div class="content-text">${formatContent(d.content)}</div>`;
             }
             if (d.attachments && d.attachments.length) {
-                html += `<div class="section-title" style="border-bottom-color:#fbbc04;color:#ea8600;">附件下载（共 ${d.attachments.length} 个）</div>`;
+                html += `<div class="section-title" style="border-bottom-color:#fbbc04;color:#ea8600;">附件链接（共 ${d.attachments.length} 个）</div>`;
                 d.attachments.forEach(att => {
                     const sizeStr = att.file_size ? (att.file_size > 1048576 ? (att.file_size/1048576).toFixed(1)+'MB' : (att.file_size/1024).toFixed(1)+'KB') : '';
                     const typeIcon = {'pdf':'📄','doc':'📝','docx':'📝','xls':'📊','xlsx':'📊','zip':'📦','rar':'📦','ppt':'📑','pptx':'📑'}[att.file_type] || '📎';
                     const downloadUrl = att.local_path ? `/api/attachments/${att.id}/download` : (att.original_url || '#');
-                    const statusTag = att.local_path ? '' : '<span class="att-status">仅链接</span>';
+                    const statusTag = att.local_path ? '<span class="att-status" style="background:#d1fae5;color:#065f46;">已下载</span>' : '<span class="att-status">仅链接</span>';
                     html += `<div class="attachment-item">
                         <span class="att-icon">${typeIcon}</span>
-                        <a class="att-link" href="${esc(downloadUrl)}" target="_blank">${esc(att.file_name)}</a>
+                        <a class="att-link" href="${esc(downloadUrl)}" target="_blank" rel="noopener">${esc(att.file_name)}</a>
                         <span class="att-size">${sizeStr}</span>
                         <span class="att-type">${esc(att.file_type||'').toUpperCase()}</span>
+                        <button class="att-copy" onclick="copyText('${esc(att.original_url || '')}', this)" title="复制链接">📋</button>
                         ${statusTag}
                     </div>`;
                 });
@@ -344,18 +347,18 @@
                     ${isResult && d.win_amount ? '<div class="detail-item full"><div class="dl">💰 中标金额</div><div class="dv" style="color:#34a853;font-weight:700;">' + esc(d.win_amount) + '</div></div>' : ''}
                 </div>`;
                 if (d.attachments && d.attachments.length) {
-                    html += `<div class="section-title">附件下载（共 ${d.attachments.length} 个）</div>`;
+                    html += `<div class="section-title">附件链接（共 ${d.attachments.length} 个）</div>`;
                     d.attachments.forEach(att => {
                         const sizeStr = att.file_size ? (att.file_size > 1048576 ? (att.file_size/1048576).toFixed(1)+'MB' : (att.file_size/1024).toFixed(1)+'KB') : '';
                         const typeIcon = {'pdf':'📄','doc':'📝','docx':'📝','xls':'📊','xlsx':'📊','zip':'📦','rar':'📦','ppt':'📑','pptx':'📑'}[att.file_type] || '📎';
                         const downloadUrl = att.local_path ? `/api/attachments/${att.id}/download` : (att.original_url || '#');
-                        const downloadTarget = att.local_path ? '_blank' : '_blank';
-                        const statusTag = att.local_path ? '' : '<span class="att-status">仅链接</span>';
+                        const statusTag = att.local_path ? '<span class="att-status" style="background:#d1fae5;color:#065f46;">已下载</span>' : '<span class="att-status">仅链接</span>';
                         html += `<div class="attachment-item">
                             <span class="att-icon">${typeIcon}</span>
-                            <a class="att-link" href="${esc(downloadUrl)}" target="${downloadTarget}">${esc(att.file_name)}</a>
+                            <a class="att-link" href="${esc(downloadUrl)}" target="_blank" rel="noopener">${esc(att.file_name)}</a>
                             <span class="att-size">${sizeStr}</span>
                             <span class="att-type">${esc(att.file_type||'').toUpperCase()}</span>
+                            <button class="att-copy" onclick="copyText('${esc(att.original_url || '')}', this)" title="复制链接">📋</button>
                             ${statusTag}
                         </div>`;
                     });
@@ -764,6 +767,23 @@
                 }
         function fmtDate(s) { return s ? s.substring(0,16).replace('T',' ') : ''; }
         function getTagClass(t) { if (t.includes('招标') && !t.includes('中标')) return 'tag-zb'; if (t.includes('中标')||t.includes('成交')) return 'tag-zbgs'; return 'tag-other'; }
+        // 复制链接
+        async function copyText(text, btn) {
+            if (!text) { alert('链接为空'); return; }
+            try {
+                await navigator.clipboard.writeText(text);
+                const old = btn.textContent; btn.textContent = '✓';
+                setTimeout(() => { btn.textContent = old; }, 1200);
+            } catch (e) {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                document.body.appendChild(ta);
+                ta.select();
+                try { document.execCommand('copy'); btn.textContent = '✓'; setTimeout(() => btn.textContent = '📋', 1200); }
+                catch (_) { prompt('复制失败, 请手动复制:', text); }
+                document.body.removeChild(ta);
+            }
+        }
         document.getElementById('keyword').addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });
         loadStats(); loadFilters(); loadRegions(); loadBids(1);
     </script>
