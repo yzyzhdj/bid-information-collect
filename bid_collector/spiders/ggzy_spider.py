@@ -911,40 +911,20 @@ class GgzySpider(BaseSpider):
                 result[key] = re.sub(r'[（(]\s*$', '', result[key])
 
         if not existing.get("budget"):
-            # 关键模式: 键名后是"人民币" / "RMB" / "￥" / 直接数字 都要能匹配
-            budget_keys_alt = (
-                r"(?:招标控制价|投标最高限价|最高投标限价|采购预算|项目总预算"
-                r"|预算金额|项目预算|最高限价|预算|投资额|控制价|估算价|合同价格|概算|限价)"
-            )
-            # 注意: "万元" 必须先于 "万", 否则会截断
-            value_unit = r"(?:万元|万|元)(?:\s*整)?"
-            patterns = [
-                # 标准格式: 控制价：人民币40.82万元 / 控制价：40.82万元 / 控制价:￥40.82万
-                budget_keys_alt + r"[：:]\s*(?:人民币|RMB|￥)?\s*([\d.,]+\s*" + value_unit + r")",
-                # 控制价\n：\n人民币\n40.82万元
-                budget_keys_alt + r"[：:]?\s*\n?\s*(?:人民币|RMB|￥)?\s*([\d.,]+\s*" + value_unit + r")",
-                # 投资额约 1234万元
-                r"投资额约\s*([\d.,]+\s*万元)",
-                r"投资约\s*([\d.,]+\s*万元)",
-                r"项目投资[^：:]*?([\d.,]+\s*万元)",
-                # 控制价(元)：408200
-                budget_keys_alt + r"\(元\)[：:]?\s*([\d.,]+\s*元?)",
-            ]
-            for pattern in patterns:
-                m = re.search(pattern, text)
-                if m:
-                    result["budget"] = re.sub(r"\s+", "", m.group(1).strip())
-                    break
-
-            if not result.get("budget"):
+            # 统一提取器: 内部使用 extractor 模块的最新 regex
+            from bid_collector.utils.extractor import extract_budget_from_text
+            budget = extract_budget_from_text(text)
+            if budget:
+                result["budget"] = budget
+            else:
+                # 兜底: 排名表 / 金额(元)
                 m = re.search(r"(?:中标|成交).{0,4}金额[：:]*\s*\n?\s*([\d,]+\.?\d*\s*元)", text)
                 if m:
                     result["budget"] = m.group(1).strip()
-
-            if not result.get("budget"):
-                m = re.search(r"金额[（(]元[）)][：:]*\s*\n?\s*([\d,]+\.?\d*)", text)
-                if m:
-                    result["budget"] = m.group(1).strip() + "元"
+                if not result.get("budget"):
+                    m = re.search(r"金额[（(]元[）)][：:]*\s*\n?\s*([\d,]+\.?\d*)", text)
+                    if m:
+                        result["budget"] = m.group(1).strip() + "元"
 
         # ===== 中标人 / 中标金额 / 中标人联系方式 (中标结果公告) =====
         if not existing.get("winner"):
