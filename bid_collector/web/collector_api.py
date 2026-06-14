@@ -1,6 +1,7 @@
 from flask import Blueprint, request, jsonify
 from bid_collector.web.auth import require_admin_token
 from bid_collector.web.task_manager import task_manager
+from bid_collector.db.mysql_helper import db_manager
 from loguru import logger
 
 collector_bp = Blueprint("collector", __name__, url_prefix="/api/admin/collector")
@@ -126,12 +127,135 @@ def get_history():
 @require_admin_token
 def get_realtime_logs():
     try:
-        limit = request.args.get("limit", 50, type=int)
-        logs = task_manager.get_realtime_logs(limit)
-        return jsonify({"code": 0, "message": "success", "data": {"logs": logs}})
+        limit = request.args.get("limit", 200, type=int)
+        level = request.args.get("level", None)
+        spider = request.args.get("spider", None)
+        logs = task_manager.get_realtime_logs(limit=limit, level=level, spider=spider)
+        summary = task_manager.get_log_summary()
+        return jsonify({"code": 0, "message": "success",
+                        "data": {"logs": logs, "summary": summary}})
     except Exception as e:
         logger.error(f"get_realtime_logs错误: {e}")
         return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@collector_bp.route("/logs/summary", methods=["GET"])
+@require_admin_token
+def get_logs_summary():
+    try:
+        summary = task_manager.get_log_summary()
+        return jsonify({"code": 0, "message": "success", "data": summary})
+    except Exception as e:
+        logger.error(f"get_logs_summary错误: {e}")
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@collector_bp.route("/logs/file", methods=["GET"])
+@require_admin_token
+def get_log_file():
+    """读取服务器端日志文件最后 N 行"""
+    try:
+        import os
+        from bid_collector.config import LOG_FILE
+        lines = request.args.get("lines", 200, type=int)
+        lines = min(lines, 2000)
+        if not os.path.exists(LOG_FILE):
+            return jsonify({"code": 0, "message": "success",
+                            "data": {"path": LOG_FILE, "lines": [], "exists": False}})
+        # 读取最后 N 行
+        with open(LOG_FILE, "r", encoding="utf-8", errors="replace") as f:
+            all_lines = f.readlines()
+        tail = all_lines[-lines:]
+        return jsonify({"code": 0, "message": "success",
+                        "data": {
+                            "path": LOG_FILE,
+                            "exists": True,
+                            "size": os.path.getsize(LOG_FILE),
+                            "lines": [l.rstrip("\n") for l in tail],
+                        }})
+    except Exception as e:
+        logger.error(f"get_log_file错误: {e}")
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@collector_bp.route("/diagnose", methods=["GET"])
+@require_admin_token
+def diagnose():
+    """系统自检：环境/依赖/数据库/网络"""
+    import sys
+    import platform
+    import os
+    import socket
+    from bid_collector.db.mysql_helper import db_manager
+    from bid_collector.config import LOG_FILE
+
+    result = {
+        "python": sys.version.split()[0],
+        "platform": platform.platform(),
+        "cwd": os.getcwd(),
+        "log_file": LOG_FILE,
+        "log_file_exists": os.path.exists(LOG_FILE),
+    }
+
+    # 检查日志目录可写
+    log_dir = os.path.dirname(LOG_FILE)
+    try:
+        result["log_dir_writable"] = os.access(log_dir, os.W_OK) if os.path.isdir(log_dir) else False
+    except Exception as e:
+        result["log_dir_writable"] = f"error: {e}"
+
+    # 检查依赖
+    deps = ["requests", "bs4", "pymysql", "flask", "flask_cors", "loguru", "cryptography"]
+    dep_status = {}
+    for d in deps:
+        try:
+            __import__(d)
+            dep_status[d] = "ok"
+        except ImportError as e:
+            dep_status[d] = f"missing: {e}"
+    result["dependencies"] = dep_status
+
+    # 数据库
+    try:
+        r = db_manager.query_one("SELECT VERSION() AS v, NOW() AS t")
+        result["database"] = {"status": "ok", "version": r['v'] if r else "?", "time": str(r['t']) if r else "?"}
+        # 统计表
+        tables = ["bid_info", "bid_attachment", "bid_section"]
+        for t in tables:
+            try:
+                c = db_manager.query_one(f"SELECT COUNT(*) AS c FROM `{t}`")
+                result["database"][f"count_{t}"] = c['c'] if c else 0
+            except Exception as e:
+                result["database"][f"count_{t}"] = f"error: {e}"
+    except Exception as e:
+        result["database"] = {"status": "error", "message": str(e)}
+
+    # 网络测试
+    net_targets = [
+        ("www.baidu.com", 443),
+        ("www.ccgp.gov.cn", 443),
+        ("www.ggzy.gov.cn", 443),
+        ("www.lzaee.cn", 443),
+    ]
+    net_status = {}
+    for host, port in net_targets:
+        try:
+            sock = socket.create_connection((host, port), timeout=5)
+            sock.close()
+            net_status[host] = "ok"
+        except Exception as e:
+            net_status[host] = f"error: {type(e).__name__}: {e}"[:120]
+    result["network"] = net_status
+
+    # 文件系统
+    try:
+        from bid_collector.config import ATTACHMENT_DIR
+        os.makedirs(ATTACHMENT_DIR, exist_ok=True)
+        result["attachment_dir"] = {"path": ATTACHMENT_DIR, "writable": os.access(ATTACHMENT_DIR, os.W_OK)}
+    except Exception as e:
+        result["attachment_dir"] = {"error": str(e)}
+
+    return jsonify({"code": 0, "message": "success", "data": result})
 
 
 @collector_bp.route("/logs/clear", methods=["POST"])
@@ -142,4 +266,133 @@ def clear_logs():
         return jsonify({"code": 0, "message": "日志已清空"})
     except Exception as e:
         logger.error(f"clear_logs错误: {e}")
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@collector_bp.route("/migrate", methods=["POST"])
+@require_admin_token
+def run_migrate():
+    """手动执行数据库迁移 (补齐缺失的列)"""
+    try:
+        from bid_collector.db.mysql_helper import migrate_bid_info_columns
+        report = migrate_bid_info_columns()
+        added = report.get("added", [])
+        existed = report.get("existed", [])
+        errors = report.get("errors", [])
+        msg = f"迁移完成: 新增 {len(added)} 个列, 已有 {len(existed)} 个列"
+        if errors:
+            msg += f", 失败 {len(errors)} 个"
+            return jsonify({"code": 2, "message": msg, "data": report}), 200
+        return jsonify({"code": 0, "message": msg, "data": report})
+    except Exception as e:
+        logger.error(f"run_migrate错误: {e}")
+        import traceback
+        return jsonify({"code": 1, "message": str(e), "traceback": traceback.format_exc()}), 500
+
+
+@collector_bp.route("/schema", methods=["GET"])
+@require_admin_token
+def get_schema():
+    """检查 bid_info 表的当前结构"""
+    try:
+        rows = db_manager.query_all(
+            "SELECT COLUMN_NAME, DATA_TYPE, COLUMN_DEFAULT, IS_NULLABLE, COLUMN_COMMENT "
+            "FROM INFORMATION_SCHEMA.COLUMNS "
+            "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'bid_info' "
+            "ORDER BY ORDINAL_POSITION"
+        )
+        # 关键列检查
+        required = ["winner", "win_amount", "winner_contact", "industry", "buyer_type",
+                    "doc_get_time", "buyer_address", "agent_address", "max_price"]
+        existing = {r['COLUMN_NAME'] for r in rows}
+        missing = [c for c in required if c not in existing]
+        return jsonify({
+            "code": 0, "message": "success",
+            "data": {
+                "columns": rows,
+                "total": len(rows),
+                "required_missing": missing,
+                "is_complete": len(missing) == 0,
+            }
+        })
+    except Exception as e:
+        logger.error(f"get_schema错误: {e}")
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+# ========== 代理IP管理 ==========
+@collector_bp.route("/proxy/status", methods=["GET"])
+@require_admin_token
+def proxy_status():
+    try:
+        from bid_collector.utils.proxy import proxy_rotator
+        return jsonify({"code": 0, "message": "success", "data": proxy_rotator.get_status()})
+    except Exception as e:
+        logger.error(f"proxy_status错误: {e}")
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@collector_bp.route("/proxy/enable", methods=["POST"])
+@require_admin_token
+def proxy_enable():
+    try:
+        from bid_collector.utils.proxy import proxy_rotator
+        result = proxy_rotator.enable()
+        return jsonify({"code": 0, "message": result.get("msg", "已启用"), "data": result})
+    except Exception as e:
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@collector_bp.route("/proxy/disable", methods=["POST"])
+@require_admin_token
+def proxy_disable():
+    try:
+        from bid_collector.utils.proxy import proxy_rotator
+        result = proxy_rotator.disable()
+        return jsonify({"code": 0, "message": result.get("msg", "已停用"), "data": result})
+    except Exception as e:
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@collector_bp.route("/proxy/refresh", methods=["POST"])
+@require_admin_token
+def proxy_refresh():
+    try:
+        from bid_collector.utils.proxy import proxy_rotator
+        result = proxy_rotator.refresh(force=True)
+        if result.get("ok"):
+            return jsonify({"code": 0, "message": f"刷新成功, 池大小: {result.get('count')}", "data": result})
+        return jsonify({"code": 2, "message": f"刷新失败: {result.get('error')}", "data": result})
+    except Exception as e:
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@collector_bp.route("/proxy/test", methods=["POST"])
+@require_admin_token
+def proxy_test():
+    try:
+        from bid_collector.utils.proxy import proxy_rotator
+        n = request.args.get("n", 5, type=int)
+        if request.is_json:
+            n = (request.get_json() or {}).get("n", n)
+        result = proxy_rotator.test_single()
+        pool_test = proxy_rotator.test_pool(n=n)
+        return jsonify({"code": 0, "message": "success",
+                        "data": {"single": result, "pool": pool_test}})
+    except Exception as e:
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@collector_bp.route("/proxy/strategy", methods=["POST"])
+@require_admin_token
+def proxy_strategy():
+    try:
+        from bid_collector.utils.proxy import proxy_rotator
+        body = request.get_json() or {}
+        strategy = body.get("strategy", "per_request")
+        ok = proxy_rotator.set_strategy(strategy)
+        if not ok:
+            return jsonify({"code": 1, "message": "strategy 必须是 per_request/per_page/per_session"})
+        return jsonify({"code": 0, "message": f"已切换到 {strategy}"})
+    except Exception as e:
         return jsonify({"code": 1, "message": str(e)}), 500

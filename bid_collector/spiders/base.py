@@ -61,11 +61,55 @@ class BaseSpider(ABC):
         self.session = requests.Session()
         self.session.headers.update(HEADERS)
         self.stop_check = None
+        # 当前正在使用的代理 (用于失败时 mark_failed)
+        self._current_proxy = None
+        # 是否对本采集器启用代理
+        self._use_proxy = True
+        # 记录本采集器代理使用统计
+        self._proxy_success = 0
+        self._proxy_fail = 0
 
     def _should_stop(self):
         if self.stop_check and self.stop_check():
             return True
         return False
+
+    def _get_proxies(self) -> dict:
+        """获取本请求要使用的代理 (如果启用)"""
+        try:
+            from bid_collector.utils.proxy import proxy_rotator
+            if not proxy_rotator.is_enabled() or not self._use_proxy:
+                return {}
+            p = proxy_rotator.get_proxy()
+            if p:
+                self._current_proxy = p
+                return {"http": p.url, "https": p.url}
+        except Exception as e:
+            logger.debug(f"[{self.name}] 获取代理失败: {e}")
+        self._current_proxy = None
+        return {}
+
+    def _mark_proxy_success(self):
+        try:
+            from bid_collector.utils.proxy import proxy_rotator
+            if self._current_proxy:
+                proxy_rotator.mark_success(self._current_proxy)
+                self._proxy_success += 1
+        except Exception:
+            pass
+        finally:
+            self._current_proxy = None
+
+    def _mark_proxy_failed(self):
+        try:
+            from bid_collector.utils.proxy import proxy_rotator
+            if self._current_proxy:
+                proxy_rotator.mark_failed(self._current_proxy)
+                self._proxy_fail += 1
+        except Exception:
+            pass
+        finally:
+            self._current_proxy = None
 
     @abstractmethod
     def fetch_list(self, page=1, **kwargs):
@@ -83,29 +127,46 @@ class BaseSpider(ABC):
     def parse_detail(self, html, url):
         pass
 
-    def request(self, url, method="GET", params=None, data=None, encoding=None, verify=True):
+    def request(self, url, method="GET", params=None, data=None, encoding=None, verify=True, force_new_proxy=False):
+        """统一请求方法, 失败时自动换IP重试 (若启用代理)"""
+        last_err = None
         for attempt in range(MAX_RETRIES):
+            if self._should_stop():
+                return None
             try:
+                proxies = self._get_proxies()
+                kwargs = dict(params=params, timeout=REQUEST_TIMEOUT, verify=verify)
+                if proxies:
+                    kwargs["proxies"] = proxies
                 if method == "GET":
-                    resp = self.session.get(
-                        url, params=params, timeout=REQUEST_TIMEOUT, verify=verify
-                    )
+                    resp = self.session.get(url, **kwargs)
                 else:
-                    resp = self.session.post(
-                        url, data=data, timeout=REQUEST_TIMEOUT, verify=verify
-                    )
+                    resp = self.session.post(url, data=data, **kwargs)
+
                 if encoding:
                     resp.encoding = encoding
                 else:
                     resp.encoding = resp.apparent_encoding
+
+                # 遇到限流/被封的状态码: 标记代理失败并换新IP重试
+                if resp.status_code in (403, 429, 503):
+                    logger.warning(f"[{self.name}] HTTP {resp.status_code} (疑似被封), 换IP重试: {url[:80]}")
+                    self._mark_proxy_failed()
+                    continue
+
                 resp.raise_for_status()
+                self._mark_proxy_success()
                 return resp.text
             except requests.RequestException as e:
+                last_err = e
                 logger.warning(
-                    f"[{self.name}] 请求失败(第{attempt + 1}次): {url}, 错误: {e}"
+                    f"[{self.name}] 请求失败(第{attempt + 1}次): {url[:80]}, 错误: {type(e).__name__}: {str(e)[:120]}"
                 )
+                self._mark_proxy_failed()
                 if attempt < MAX_RETRIES - 1:
                     time.sleep(REQUEST_DELAY * (attempt + 1))
+        if last_err:
+            logger.error(f"[{self.name}] 请求最终失败: {url[:80]}, 最后错误: {last_err}")
         return None
 
     @staticmethod
@@ -440,6 +501,7 @@ class BaseSpider(ABC):
     def run(self, max_pages=5, **kwargs):
         logger.info(f"[{self.name}] 开始采集, 最大页数: {max_pages}")
         total_saved = 0
+        rate_limited_count = [0]  # 用列表实现 nonlocal
         for page in range(1, max_pages + 1):
             if self._should_stop():
                 logger.info(f"[{self.name}] 收到停止信号, 中断采集")
@@ -452,6 +514,23 @@ class BaseSpider(ABC):
                 continue
 
             items = self.parse_list(html)
+            # 限流标记
+            if isinstance(items, dict) and items.get("__rate_limited__"):
+                code = items.get("code")
+                msg = items.get("message")
+                rate_limited_count[0] += 1
+                if rate_limited_count[0] >= 3:
+                    logger.error(f"[{self.name}] 已连续 {rate_limited_count[0]} 次被限流 (code={code}), 停止本轮采集: {msg}")
+                    break
+                wait_sec = 5 + rate_limited_count[0] * 10
+                logger.warning(f"[{self.name}] API 限流 (code={code}), 等待 {wait_sec}s 后重试第 {page} 页...")
+                if self._should_stop():
+                    break
+                time.sleep(wait_sec)
+                page -= 1  # 重试这一页
+                continue
+            rate_limited_count[0] = 0  # 成功一次就重置
+
             if not items:
                 logger.info(f"[{self.name}] 第 {page} 页无数据, 停止采集")
                 break

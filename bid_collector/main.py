@@ -24,6 +24,7 @@ def setup_logging():
         rotation="10 MB",
         retention="30 days",
         encoding="utf-8",
+        enqueue=True,  # 多进程/多线程安全
     )
 
 

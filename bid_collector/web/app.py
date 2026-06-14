@@ -7,7 +7,30 @@ from bid_collector.web.api_v1 import api_v1
 from bid_collector.web.admin import admin_bp
 from bid_collector.web.collector_api import collector_bp
 import os
+import sys
 from loguru import logger
+
+
+# 初始化日志系统 (写文件 + stderr, 与采集器统一)
+def _setup_logging():
+    try:
+        from bid_collector.main import setup_logging
+        setup_logging()
+    except Exception as e:
+        # fallback: 最简 stderr 模式
+        logger.remove()
+        logger.add(sys.stderr, level="INFO", format="<green>{time:YYYY-MM-DD HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{name}</cyan> - <level>{message}</level>")
+        try:
+            from bid_collector.config import LOG_FILE
+            logger.add(LOG_FILE, level="DEBUG", rotation="10 MB", retention="30 days",
+                       encoding="utf-8", enqueue=True)
+        except Exception:
+            pass
+        logger.warning(f"setup_logging 失败, 使用 fallback: {e}")
+
+
+_setup_logging()
+
 
 app = Flask(__name__)
 

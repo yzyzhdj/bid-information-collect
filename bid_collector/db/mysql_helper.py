@@ -92,6 +92,91 @@ class MySQLManager:
 db_manager = MySQLManager()
 
 
+def migrate_bid_info_columns():
+    """检查并补齐 bid_info 表所有可能缺失的列，返回迁移报告"""
+    import pymysql
+    report = {"added": [], "existed": [], "errors": []}
+
+    # 全部需要保证存在的列: (列名, DDL, 注释)
+    required_columns = [
+        ("winner",         "ALTER TABLE bid_info ADD COLUMN `winner` VARCHAR(300) DEFAULT NULL COMMENT '中标供应商/单位' AFTER `parent_id`",  "中标供应商/单位"),
+        ("win_amount",     "ALTER TABLE bid_info ADD COLUMN `win_amount` VARCHAR(200) DEFAULT NULL COMMENT '中标金额' AFTER `winner`",     "中标金额"),
+        ("winner_contact", "ALTER TABLE bid_info ADD COLUMN `winner_contact` VARCHAR(300) DEFAULT NULL COMMENT '中标人联系方式' AFTER `win_amount`", "中标人联系方式"),
+        ("industry",       "ALTER TABLE bid_info ADD COLUMN `industry` VARCHAR(100) DEFAULT NULL COMMENT '行业' AFTER `winner_contact`",   "行业"),
+        ("buyer_type",     "ALTER TABLE bid_info ADD COLUMN `buyer_type` VARCHAR(100) DEFAULT NULL COMMENT '采购人类型' AFTER `industry`", "采购人类型"),
+        ("doc_get_time",   "ALTER TABLE bid_info ADD COLUMN `doc_get_time` DATETIME DEFAULT NULL COMMENT '文件获取时间' AFTER `buyer_type`", "文件获取时间"),
+        ("buyer_address",  "ALTER TABLE bid_info ADD COLUMN `buyer_address` VARCHAR(300) DEFAULT NULL COMMENT '采购人地址' AFTER `buyer_contact`", "采购人地址"),
+        ("agent_address",  "ALTER TABLE bid_info ADD COLUMN `agent_address` VARCHAR(300) DEFAULT NULL COMMENT '代理机构地址' AFTER `agent_contact`", "代理机构地址"),
+        ("max_price",      "ALTER TABLE bid_info ADD COLUMN `max_price` VARCHAR(200) DEFAULT NULL COMMENT '最高限价' AFTER `budget`",   "最高限价"),
+    ]
+
+    conn = None
+    try:
+        conn = pymysql.connect(
+            host=MYSQL_HOST, port=MYSQL_PORT, user=MYSQL_USER,
+            password=MYSQL_PASSWORD, database=MYSQL_DATABASE, charset=MYSQL_CHARSET,
+        )
+        cursor = conn.cursor()
+        for col, ddl, comment in required_columns:
+            try:
+                cursor.execute(
+                    "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'bid_info' AND COLUMN_NAME = %s",
+                    (MYSQL_DATABASE, col)
+                )
+                if cursor.fetchone():
+                    report["existed"].append(col)
+                else:
+                    cursor.execute(ddl)
+                    conn.commit()
+                    report["added"].append(col)
+                    logger.info(f"已添加列: bid_info.{col} ({comment})")
+            except Exception as e:
+                conn.rollback()
+                report["errors"].append(f"{col}: {e}")
+                logger.error(f"添加列 {col} 失败: {e}")
+
+        # 检查并补齐其他字段
+        for col, ddl in [
+            ("parent_id", "ALTER TABLE bid_info ADD COLUMN `parent_id` BIGINT UNSIGNED DEFAULT NULL COMMENT '关联招标信息ID' AFTER `url_hash`"),
+        ]:
+            try:
+                cursor.execute(
+                    "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS "
+                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'bid_info' AND COLUMN_NAME = %s",
+                    (MYSQL_DATABASE, col)
+                )
+                if not cursor.fetchone():
+                    cursor.execute(ddl)
+                    conn.commit()
+                    report["added"].append(col)
+            except Exception as e:
+                conn.rollback()
+                report["errors"].append(f"{col}: {e}")
+                logger.error(f"添加列 {col} 失败: {e}")
+
+        # parent_id 索引
+        try:
+            cursor.execute("SHOW INDEX FROM bid_info WHERE Key_name = 'idx_parent_id'")
+            if not cursor.fetchone():
+                cursor.execute("ALTER TABLE bid_info ADD KEY `idx_parent_id` (`parent_id`)")
+                conn.commit()
+                report.setdefault("indexes", []).append("idx_parent_id")
+        except Exception as e:
+            logger.debug(f"idx_parent_id 索引检查: {e}")
+    except Exception as e:
+        report["errors"].append(f"连接失败: {e}")
+        logger.error(f"migrate_bid_info_columns 失败: {e}")
+    finally:
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    return report
+
+
 def init_database():
     conn = pymysql.connect(
         host=MYSQL_HOST,
@@ -204,8 +289,20 @@ def init_database():
             if not cursor.fetchone():
                 cursor.execute("ALTER TABLE bid_info ADD COLUMN `winner` VARCHAR(300) DEFAULT NULL COMMENT '中标供应商/单位' AFTER `parent_id`")
                 cursor.execute("ALTER TABLE bid_info ADD COLUMN `win_amount` VARCHAR(200) DEFAULT NULL COMMENT '中标金额' AFTER `winner`")
+                cursor.execute("ALTER TABLE bid_info ADD COLUMN `winner_contact` VARCHAR(300) DEFAULT NULL COMMENT '中标人联系方式' AFTER `win_amount`")
                 conn.commit()
-                logger.info("已添加 winner, win_amount 字段")
+                logger.info("已添加 winner, win_amount, winner_contact 字段")
+            # 兼容老数据库: buyer_address/agent_address/max_price
+            for col, ddl in [
+                ("buyer_address", "ALTER TABLE bid_info ADD COLUMN `buyer_address` VARCHAR(300) DEFAULT NULL COMMENT '采购人地址' AFTER `buyer_contact`"),
+                ("agent_address", "ALTER TABLE bid_info ADD COLUMN `agent_address` VARCHAR(300) DEFAULT NULL COMMENT '代理机构地址' AFTER `agent_contact`"),
+                ("max_price", "ALTER TABLE bid_info ADD COLUMN `max_price` VARCHAR(200) DEFAULT NULL COMMENT '最高限价' AFTER `budget`"),
+            ]:
+                cursor.execute("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'bid_info' AND COLUMN_NAME = %s", (MYSQL_DATABASE, col))
+                if not cursor.fetchone():
+                    cursor.execute(ddl)
+                    conn.commit()
+                    logger.info(f"已添加 {col} 字段")
 
             cursor.execute("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'bid_info' AND COLUMN_NAME = 'project_number'", (MYSQL_DATABASE,))
             if not cursor.fetchone():
@@ -279,5 +376,10 @@ def init_database():
                 cursor.execute("ALTER TABLE bid_info ADD COLUMN `open_bid_record` LONGTEXT DEFAULT NULL COMMENT '开标记录' AFTER `correction_content`")
                 conn.commit()
                 logger.info("已添加 open_bid_record 字段")
+
+            # 补齐 winner/buyer_address/agent_address/max_price/industry/buyer_type/doc_get_time 等字段
+            migrate_report = migrate_bid_info_columns()
+            if migrate_report.get("added"):
+                logger.info(f"自动补齐 bid_info 列: {migrate_report['added']}")
     finally:
         pass

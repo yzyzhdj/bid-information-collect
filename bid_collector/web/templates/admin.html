@@ -233,12 +233,34 @@
             </div>
 
             <div class="card" style="margin-bottom: 20px;">
-                <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;">
+                <div class="card-header" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
                     <h3>📊 实时采集日志</h3>
-                    <button class="btn btn-sm btn-outline" onclick="clearLogs()" style="margin-left:auto;">清空日志</button>
+                    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                        <span id="logSummary" style="font-size:12px;color:#6b7280;margin-right:8px;"></span>
+                        <select id="logSpiderFilter" onchange="filterLogs()" style="padding:4px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px;">
+                            <option value="">全部采集器</option>
+                            <option value="ccgp">中国政府采购网</option>
+                            <option value="ceb">中国招标投标公共服务平台</option>
+                            <option value="ggzy">全国公共资源交易平台</option>
+                            <option value="lanzhou">兰州市公共资源交易中心</option>
+                            <option value="jiangxi">江西省公共资源交易平台</option>
+                        </select>
+                        <select id="logLevelFilter" onchange="filterLogs()" style="padding:4px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px;">
+                            <option value="">全部级别</option>
+                            <option value="success">✓ 已保存</option>
+                            <option value="skip">⏭ 跳过</option>
+                            <option value="error">❌ 错误</option>
+                            <option value="page">📄 页面</option>
+                            <option value="info">ℹ️ 信息</option>
+                        </select>
+                        <label style="font-size:12px;color:#6b7280;display:flex;align-items:center;gap:4px;">
+                            <input type="checkbox" id="autoScrollLog" checked> 自动滚动
+                        </label>
+                        <button class="btn btn-sm btn-outline" onclick="clearLogs()">清空日志</button>
+                    </div>
                 </div>
                 <div class="card-body">
-                    <div id="realtimeLogs" style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:4px;max-height:300px;overflow-y:auto;font-family:Monaco,'Courier New',monospace;font-size:12px;line-height:1.6;">
+                    <div id="realtimeLogs" style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:4px;max-height:500px;overflow-y:auto;font-family:Monaco,'Courier New',monospace;font-size:12px;line-height:1.7;">
                         <div style="color:#888;">等待采集任务启动...</div>
                     </div>
                 </div>
@@ -257,6 +279,9 @@
                     <button class="btn btn-primary" onclick="startAllCollectors()">▶ 启动全部采集</button>
                     <button class="btn btn-success" onclick="showStartScheduler()">⏰ 开启定时采集</button>
                     <button class="btn btn-danger" onclick="stopScheduler()">⏹ 停止定时采集</button>
+                    <button class="btn btn-warning" onclick="showDiagnoseModal()">🔍 系统诊断</button>
+                    <button class="btn btn-outline" onclick="showServerLogModal()">📄 服务器日志</button>
+                    <button class="btn btn-outline" onclick="showProxyModal()">🌐 代理IP管理</button>
                     <label style="display:flex;align-items:center;font-size:13px;color:#6b7280;">
                         每次采集页数:
                         <input type="number" id="globalMaxPages" value="5" min="1" max="50" style="width:60px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;margin-left:6px;">
@@ -347,6 +372,124 @@
         <div class="modal-footer">
             <button class="btn btn-outline" onclick="closeModal('schedulerModal')">取消</button>
             <button class="btn btn-success" onclick="confirmStartScheduler()">确认启动</button>
+        </div>
+    </div>
+</div>
+
+<!-- Diagnose Modal -->
+<div class="modal-overlay" id="diagnoseModal">
+    <div class="modal" style="width:720px;max-width:95vw;">
+        <div class="modal-header">
+            <h3>🔍 系统诊断</h3>
+            <button class="modal-close" onclick="closeModal('diagnoseModal')">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div id="diagnoseContent" style="font-family:Monaco,monospace;font-size:12px;line-height:1.7;">
+                <div style="color:#888;">正在检测...</div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-outline" onclick="checkSchema()">📋 检查表结构</button>
+            <button class="btn btn-warning" onclick="runMigrate()">🔧 迁移数据库</button>
+            <button class="btn btn-outline" onclick="loadDiagnose()">🔄 重新检测</button>
+            <button class="btn btn-outline" onclick="closeModal('diagnoseModal')">关闭</button>
+        </div>
+    </div>
+</div>
+
+<!-- Server Log Modal -->
+<div class="modal-overlay" id="serverLogModal">
+    <div class="modal" style="width:920px;max-width:95vw;max-height:90vh;">
+        <div class="modal-header">
+            <h3>📄 服务器日志 <span id="serverLogMeta" style="font-size:12px;color:#888;font-weight:400;"></span></h3>
+            <button class="modal-close" onclick="closeModal('serverLogModal')">&times;</button>
+        </div>
+        <div class="modal-body" style="padding:0;">
+            <div style="padding:8px 16px;background:#f9fafb;border-bottom:1px solid #e5e7eb;display:flex;gap:8px;align-items:center;">
+                <label style="font-size:12px;color:#6b7280;">行数:</label>
+                <select id="serverLogLines" onchange="loadServerLog()" style="padding:4px 8px;border:1px solid #d1d5db;border-radius:4px;font-size:12px;">
+                    <option value="100">100</option>
+                    <option value="200" selected>200</option>
+                    <option value="500">500</option>
+                    <option value="1000">1000</option>
+                </select>
+                <label style="font-size:12px;color:#6b7280;display:flex;align-items:center;gap:4px;margin-left:8px;">
+                    <input type="checkbox" id="serverLogFilterError" onchange="renderServerLog()"> 仅显示错误
+                </label>
+                <button class="btn btn-sm btn-outline" style="margin-left:auto;" onclick="loadServerLog()">🔄 刷新</button>
+            </div>
+            <div id="serverLogContent" style="background:#1e1e1e;color:#d4d4d4;padding:12px;border-radius:0;max-height:65vh;overflow-y:auto;font-family:Monaco,'Courier New',monospace;font-size:11px;line-height:1.6;white-space:pre-wrap;word-break:break-all;">
+                <div style="color:#888;">加载中...</div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-outline" onclick="closeModal('serverLogModal')">关闭</button>
+        </div>
+    </div>
+</div>
+
+<!-- Proxy Modal -->
+<div class="modal-overlay" id="proxyModal">
+    <div class="modal" style="width:920px;max-width:95vw;max-height:90vh;">
+        <div class="modal-header">
+            <h3>🌐 代理IP管理 <span id="proxyStatusTag" style="font-size:12px;font-weight:400;margin-left:8px;"></span></h3>
+            <button class="modal-close" onclick="closeModal('proxyModal')">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px;align-items:center;">
+                <button id="proxyToggleBtn" class="btn btn-success" onclick="toggleProxy()">🟢 启用代理</button>
+                <button class="btn btn-outline" onclick="loadProxyStatus()">🔄 刷新状态</button>
+                <button class="btn btn-outline" onclick="refreshProxy()">⚡ 立即拉新IP</button>
+                <button class="btn btn-outline" onclick="testProxy()">🧪 测试连通</button>
+                <label style="font-size:12px;color:#6b7280;margin-left:auto;">轮换策略:</label>
+                <select id="proxyStrategySelect" onchange="setProxyStrategy()" style="padding:4px 8px;border:1px solid #d1d5db;border-radius:4px;font-size:12px;">
+                    <option value="per_request">每个请求都换 (推荐)</option>
+                    <option value="per_page">每页换一次</option>
+                    <option value="per_session">失败才换</option>
+                </select>
+            </div>
+
+            <div id="proxySummary" style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:12px;">
+                <div class="stat-card" style="background:#f9fafb;padding:10px;border-radius:6px;text-align:center;">
+                    <div style="font-size:11px;color:#6b7280;">启用状态</div>
+                    <div id="proxyEnabled" style="font-size:18px;font-weight:600;">-</div>
+                </div>
+                <div class="stat-card" style="background:#f9fafb;padding:10px;border-radius:6px;text-align:center;">
+                    <div style="font-size:11px;color:#6b7280;">池大小</div>
+                    <div id="proxyPoolSize" style="font-size:18px;font-weight:600;color:#10b981;">-</div>
+                </div>
+                <div class="stat-card" style="background:#f9fafb;padding:10px;border-radius:6px;text-align:center;">
+                    <div style="font-size:11px;color:#6b7280;">冷却中</div>
+                    <div id="proxyCooled" style="font-size:18px;font-weight:600;color:#f59e0b;">-</div>
+                </div>
+                <div class="stat-card" style="background:#f9fafb;padding:10px;border-radius:6px;text-align:center;">
+                    <div style="font-size:11px;color:#6b7280;">已用请求</div>
+                    <div id="proxyTotalReq" style="font-size:18px;font-weight:600;">-</div>
+                </div>
+                <div class="stat-card" style="background:#f9fafb;padding:10px;border-radius:6px;text-align:center;">
+                    <div style="font-size:11px;color:#6b7280;">轮换次数</div>
+                    <div id="proxyTotalRot" style="font-size:18px;font-weight:600;">-</div>
+                </div>
+            </div>
+
+            <div style="margin-bottom:12px;padding:10px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;font-size:12px;color:#0369a1;">
+                <strong>💡 工作原理：</strong>启用后, 所有采集器（ggzy/ccgp/ceb/lanzhou/jiangxi）的 HTTP 请求都会通过代理IP池发出。
+                每隔 <span id="proxyRefreshInt">300</span> 秒自动拉新IP, 池用完自动补充。某个IP连续失败3次自动冷却5分钟。
+                <br><strong>注意：</strong>需先在 <a href="http://www.siyetian.com/member/whitelist.html" target="_blank" style="color:#0ea5e9;">siyetian.com/member/whitelist.html</a> 把服务器IP加白名单。
+            </div>
+
+            <div style="font-weight:600;margin-bottom:6px;">📡 IP 池 (<span id="proxyPoolCount">0</span> 个)</div>
+            <div id="proxyPoolContent" style="max-height:35vh;overflow-y:auto;border:1px solid #e5e7eb;border-radius:6px;font-family:monospace;font-size:11px;">
+                <div style="padding:20px;color:#888;text-align:center;">加载中...</div>
+            </div>
+
+            <div style="font-weight:600;margin:12px 0 6px;">🧪 连通性测试</div>
+            <div id="proxyTestContent" style="max-height:25vh;overflow-y:auto;border:1px solid #e5e7eb;border-radius:6px;font-family:monospace;font-size:11px;">
+                <div style="padding:20px;color:#888;text-align:center;">点击"🧪 测试连通"按钮测试</div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-outline" onclick="closeModal('proxyModal')">关闭</button>
         </div>
     </div>
 </div>
@@ -567,55 +710,112 @@ async function loadCollector() {
         const [tasksRes, schedulerRes, logsRes] = await Promise.all([
             apiGet('/admin/collector/tasks'),
             apiGet('/admin/collector/scheduler'),
-            apiGet('/admin/collector/logs?limit=50'),
+            apiGet('/admin/collector/logs?limit=200'),
         ]);
         renderTasks(tasksRes.data?.tasks || []);
         renderScheduler(schedulerRes.data || {});
         renderRealtimeLogs(logsRes.data?.logs || []);
+        renderLogSummary(logsRes.data?.summary || null);
     } catch(e) { console.error(e); }
 }
 
+function renderLogSummary(summary) {
+    const el = document.getElementById('logSummary');
+    if (!summary || !summary.total) { el.textContent = ''; return; }
+    el.innerHTML = `
+        <span style="color:#10b981;">✓ ${summary.success||0}</span> ·
+        <span style="color:#9ca3af;">⏭ ${summary.skip||0}</span> ·
+        <span style="color:#ef4444;">✗ ${summary.error||0}</span> ·
+        <span style="color:#6b7280;">📄 ${summary.page||0} 页 / ℹ️ ${summary.info||0}</span>
+        <span style="color:#6b7280;">总计 ${summary.total} 条</span>
+    `;
+}
+
+let _lastLogCount = 0;
 function renderRealtimeLogs(logs) {
     const container = document.getElementById('realtimeLogs');
     if (!logs || logs.length === 0) {
         container.innerHTML = '<div style="color:#888;">等待采集任务启动...</div>';
+        _lastLogCount = 0;
         return;
     }
-    
-    const logHtml = logs.map(log => {
-        const time = log.time ? log.time.replace('T', ' ').substring(0, 19) : '';
+
+    const isAutoScroll = document.getElementById('autoScrollLog')?.checked;
+    const wasAtBottom = (container.scrollHeight - container.scrollTop - container.clientHeight) < 30;
+    const filterSpider = document.getElementById('logSpiderFilter')?.value || '';
+    const filterLevel = document.getElementById('logLevelFilter')?.value || '';
+
+    const filtered = logs.filter(log => {
+        if (filterSpider && log.spider !== filterSpider) return false;
+        if (filterLevel && log.level !== filterLevel) return false;
+        return true;
+    });
+
+    if (filtered.length === 0) {
+        container.innerHTML = '<div style="color:#888;">无匹配的日志</div>';
+        return;
+    }
+
+    const logHtml = filtered.map(log => {
+        const time = log.time ? log.time.replace('T', ' ').substring(11, 19) : '';
+        const date = log.time ? log.time.substring(0, 10) : '';
         let color = '#d4d4d4';
-        let icon = '';
-        
-        if (log.level === 'error') {
-            color = '#f48771';
-            icon = '❌';
-        } else if (log.level === 'success') {
-            color = '#89d185';
-            icon = '✅';
-        } else if (log.level === 'info') {
-            color = '#4fc1ff';
-            icon = 'ℹ️';
+        let icon = 'ℹ️';
+        let bgColor = '';
+
+        if (log.level === 'error') { color = '#f48771'; icon = '❌'; }
+        else if (log.level === 'success') { color = '#89d185'; icon = '✅'; }
+        else if (log.level === 'skip') { color = '#9ca3af'; icon = '⏭'; }
+        else if (log.level === 'page') { color = '#c586c0'; icon = '📄'; }
+        else if (log.level === 'warn') { color = '#dcdcaa'; icon = '⚠️'; }
+        else { color = '#4fc1ff'; icon = 'ℹ️'; }
+
+        let detailHtml = '';
+        if (log.url) {
+            const displayUrl = log.url.length > 60 ? log.url.substring(0, 60) + '...' : log.url;
+            detailHtml += `<a href="${log.url}" target="_blank" style="color:#569cd6;text-decoration:none;margin-left:8px;font-size:11px;" title="${log.url}">🔗 ${displayUrl}</a>`;
         }
-        
-        return `<div style="margin-bottom:4px;">
-            <span style="color:#888;">${time}</span>
-            <span style="margin:0 8px;">|</span>
-            <span style="color:#ce9178;">[${log.spider}]</span>
-            <span style="margin:0 8px;">|</span>
+        if (log.bid_id) {
+            detailHtml += `<a href="/plan/${log.bid_id}" target="_blank" style="color:#c586c0;text-decoration:none;margin-left:8px;font-size:11px;">📋 #${log.bid_id}</a>`;
+        }
+        if (log.page !== undefined && log.page !== null) {
+            detailHtml += `<span style="color:#888;margin-left:8px;font-size:11px;">[page=${log.page}]</span>`;
+        }
+
+        return `<div style="margin-bottom:2px;padding:2px 0;${bgColor}">
+            <span style="color:#888;font-size:11px;">${date} ${time}</span>
+            <span style="margin:0 6px;color:#555;">|</span>
+            <span style="color:#ce9178;font-size:11px;">[${log.spider}]</span>
+            <span style="margin:0 6px;color:#555;">|</span>
             <span style="color:${color};">${icon} ${log.message}</span>
+            ${detailHtml}
         </div>`;
     }).join('');
-    
+
     container.innerHTML = logHtml;
-    container.scrollTop = container.scrollHeight;
+    if (isAutoScroll && (wasAtBottom || _lastLogCount === 0)) {
+        container.scrollTop = container.scrollHeight;
+    }
+    _lastLogCount = filtered.length;
+}
+
+function filterLogs() {
+    // 重新加载日志并应用前端过滤
+    apiGet('/admin/collector/logs?limit=200').then(res => {
+        if (res.code === 0) {
+            renderRealtimeLogs(res.data?.logs || []);
+            renderLogSummary(res.data?.summary || null);
+        }
+    });
 }
 
 async function clearLogs() {
     if (!confirm('确定要清空所有日志吗？')) return;
     try {
         await apiPost('/admin/collector/logs/clear');
+        _lastLogCount = 0;
         renderRealtimeLogs([]);
+        renderLogSummary(null);
     } catch(e) {
         alert('清空失败: ' + e.message);
     }
@@ -625,6 +825,14 @@ function renderTasks(tasks) {
     const container = document.getElementById('collectorTasks');
     container.innerHTML = tasks.map(t => {
         const statusTag = statusToTag(t.status);
+        const skippedTxt = t.skipped > 0 ? ` | <span style="color:#9ca3af;">跳过 ${t.skipped}</span>` : '';
+        const collectedTxt = t.collected > 0 ? `<span style="color:#10b981;font-weight:600;">+${t.collected}</span>${skippedTxt}` : '';
+        const errorHtml = t.error ? `
+            <div style="font-size:11px;color:#ef4444;margin-top:4px;background:#fef2f2;padding:6px 8px;border-radius:6px;border-left:3px solid #ef4444;">
+                <div style="font-weight:600;margin-bottom:2px;">❌ ${t.error}</div>
+                ${t.error_location ? `<div style="color:#6b7280;font-size:10px;">📍 ${t.error_location}</div>` : ''}
+                ${t.error_traceback ? `<details style="margin-top:4px;"><summary style="cursor:pointer;color:#dc2626;">查看完整堆栈</summary><pre style="margin-top:4px;padding:6px;background:#1e1e1e;color:#fca5a5;font-size:10px;border-radius:4px;overflow-x:auto;max-height:200px;overflow-y:auto;white-space:pre-wrap;">${t.error_traceback.replace(/</g,'&lt;')}</pre></details>` : ''}
+            </div>` : '';
         return `<div class="task-row">
             <div class="task-info">
                 <div class="task-name">${t.label} (${t.name})</div>
@@ -633,11 +841,11 @@ function renderTasks(tasks) {
             <div class="task-status-area">
                 <div>${statusTag}</div>
                 <div class="task-progress">${t.progress || ''}</div>
-                ${t.collected > 0 ? `<div style="font-size:11px;color:#10b981;">已采集 ${t.collected} 条</div>` : ''}
-                ${t.error ? `<div style="font-size:11px;color:#ef4444;margin-top:2px;">${t.error}</div>` : ''}
+                ${collectedTxt ? `<div style="font-size:11px;margin-top:2px;">${collectedTxt}</div>` : ''}
+                ${errorHtml}
             </div>
             <div class="task-actions">
-                ${t.status === 'running' 
+                ${t.status === 'running'
                     ? `<button class="btn btn-danger btn-sm" onclick="stopTask('${t.name}')">停止</button>`
                     : `<button class="btn btn-primary btn-sm" onclick="startTask('${t.name}')">启动</button>`
                 }
@@ -698,6 +906,318 @@ async function confirmStartScheduler() {
 async function stopScheduler() {
     const res = await apiPost('/admin/collector/scheduler/stop');
     if (res.code === 0) { loadCollector(); alert(res.message); } else { alert(res.message); }
+}
+
+async function showDiagnoseModal() {
+    openModal('diagnoseModal');
+    await loadDiagnose();
+}
+
+async function loadDiagnose() {
+    const el = document.getElementById('diagnoseContent');
+    el.innerHTML = '<div style="color:#888;">正在检测...</div>';
+    try {
+        const res = await apiGet('/admin/collector/diagnose');
+        if (res.code !== 0) { el.innerHTML = `<div style="color:#ef4444;">检测失败: ${res.message}</div>`; return; }
+        const d = res.data;
+        const okTag = '<span style="color:#10b981;font-weight:600;">✓ OK</span>';
+        const errTag = '<span style="color:#ef4444;font-weight:600;">✗ 失败</span>';
+        const warnTag = '<span style="color:#f59e0b;font-weight:600;">⚠ 警告</span>';
+
+        let html = '<div style="display:grid;grid-template-columns:130px 1fr;gap:8px 16px;">';
+        html += `<div>Python 版本</div><div>${d.python}</div>`;
+        html += `<div>操作系统</div><div>${d.platform}</div>`;
+        html += `<div>工作目录</div><div style="word-break:break-all;">${d.cwd}</div>`;
+        html += `<div>日志文件</div><div style="word-break:break-all;">${d.log_file} ${d.log_file_exists ? okTag : errTag}</div>`;
+        html += `<div>日志目录可写</div><div>${d.log_dir_writable === true ? okTag : (d.log_dir_writable === false ? errTag : `<span style="color:#ef4444;">${d.log_dir_writable}</span>`)}</div>`;
+        html += `<div>附件目录</div><div style="word-break:break-all;">${d.attachment_dir?.path || '-'} ${d.attachment_dir?.writable ? okTag : errTag}</div>`;
+
+        html += `<div style="grid-column:1/-1;margin-top:8px;font-weight:600;color:#374151;border-top:1px solid #e5e7eb;padding-top:8px;">📦 依赖包</div>`;
+        for (const [k, v] of Object.entries(d.dependencies || {})) {
+            html += `<div>${k}</div><div>${v === 'ok' ? okTag : `<span style="color:#ef4444;">${v}</span>`}</div>`;
+        }
+
+        html += `<div style="grid-column:1/-1;margin-top:8px;font-weight:600;color:#374151;border-top:1px solid #e5e7eb;padding-top:8px;">🗄️ 数据库</div>`;
+        if (d.database?.status === 'ok') {
+            html += `<div>连接状态</div><div>${okTag}</div>`;
+            html += `<div>MySQL 版本</div><div>${d.database.version}</div>`;
+            html += `<div>服务器时间</div><div>${d.database.time}</div>`;
+            for (const t of ['bid_info', 'bid_attachment', 'bid_section']) {
+                const c = d.database[`count_${t}`];
+                html += `<div>${t} 记录</div><div>${c} 条</div>`;
+            }
+        } else {
+            html += `<div>连接状态</div><div>${errTag}</div>`;
+            html += `<div>错误信息</div><div style="color:#ef4444;">${d.database?.message || '未知'}</div>`;
+        }
+
+        html += `<div style="grid-column:1/-1;margin-top:8px;font-weight:600;color:#374151;border-top:1px solid #e5e7eb;padding-top:8px;">🌐 网络</div>`;
+        for (const [k, v] of Object.entries(d.network || {})) {
+            html += `<div>${k}</div><div>${v === 'ok' ? okTag : `<span style="color:#ef4444;">${v}</span>`}</div>`;
+        }
+
+        html += '</div>';
+        el.innerHTML = html;
+    } catch (e) {
+        el.innerHTML = `<div style="color:#ef4444;">检测异常: ${e.message}</div>`;
+    }
+}
+
+let _serverLogData = null;
+async function showServerLogModal() {
+    openModal('serverLogModal');
+    await loadServerLog();
+}
+
+async function loadServerLog() {
+    const lines = parseInt(document.getElementById('serverLogLines')?.value || 200);
+    const el = document.getElementById('serverLogContent');
+    const meta = document.getElementById('serverLogMeta');
+    el.innerHTML = '<div style="color:#888;">加载中...</div>';
+    try {
+        const res = await apiGet(`/admin/collector/logs/file?lines=${lines}`);
+        if (res.code !== 0) { el.innerHTML = `<div style="color:#ef4444;">加载失败: ${res.message}</div>`; return; }
+        const d = res.data;
+        if (!d.exists) {
+            el.innerHTML = `<div style="color:#f59e0b;">⚠ 日志文件不存在: ${d.path}<br>说明服务进程未写入文件日志（可能以 gunicorn --capture 模式运行未输出到文件）。</div>`;
+            meta.textContent = '';
+            _serverLogData = null;
+            return;
+        }
+        meta.textContent = `(${formatSize(d.size)} / ${d.lines.length} 行)`;
+        _serverLogData = d.lines;
+        renderServerLog();
+    } catch (e) {
+        el.innerHTML = `<div style="color:#ef4444;">加载异常: ${e.message}</div>`;
+    }
+}
+
+function renderServerLog() {
+    const el = document.getElementById('serverLogContent');
+    if (!_serverLogData) return;
+    const onlyError = document.getElementById('serverLogFilterError')?.checked;
+    const lines = onlyError
+        ? _serverLogData.filter(l => /\b(ERROR|CRITICAL|TRACEBACK|Exception|Traceback)/i.test(l))
+        : _serverLogData;
+    if (lines.length === 0) {
+        el.innerHTML = '<div style="color:#888;">无匹配日志</div>';
+        return;
+    }
+    el.innerHTML = lines.map(line => {
+        let color = '#d4d4d4';
+        if (/\bERROR\b|\bCRITICAL\b/.test(line)) color = '#f48771';
+        else if (/\bWARNING\b/.test(line)) color = '#dcdcaa';
+        else if (/\bDEBUG\b/.test(line)) color = '#808080';
+        else if (/\bSUCCESS\b/.test(line)) color = '#89d185';
+        return `<div style="color:${color};">${line.replace(/</g, '&lt;')}</div>`;
+    }).join('');
+    el.scrollTop = el.scrollHeight;
+}
+
+function formatSize(bytes) {
+    if (bytes < 1024) return bytes + ' B';
+    if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+    return (bytes / 1024 / 1024).toFixed(2) + ' MB';
+}
+
+async function checkSchema() {
+    const el = document.getElementById('diagnoseContent');
+    el.innerHTML = '<div style="color:#888;">正在检查表结构...</div>';
+    try {
+        const res = await apiGet('/admin/collector/schema');
+        if (res.code !== 0) { el.innerHTML = `<div style="color:#ef4444;">检查失败: ${res.message}</div>`; return; }
+        const d = res.data;
+        const statusTag = d.is_complete
+            ? '<span style="color:#10b981;font-weight:600;">✓ 完整</span>'
+            : '<span style="color:#ef4444;font-weight:600;">✗ 缺失 ' + d.required_missing.length + ' 个关键列</span>';
+        let html = `<div style="margin-bottom:12px;padding:8px;background:${d.is_complete ? '#ecfdf5' : '#fef2f2'};border-radius:6px;">`;
+        html += `<strong>bid_info 表结构</strong> (共 ${d.total} 列) — ${statusTag}</div>`;
+        if (d.required_missing.length > 0) {
+            html += `<div style="margin-bottom:12px;padding:8px;background:#fef2f2;border-radius:6px;border-left:3px solid #ef4444;">`;
+            html += `<strong style="color:#ef4444;">⚠ 缺失的关键列:</strong><br>`;
+            html += d.required_missing.map(c => `<code style="background:#fecaca;padding:2px 6px;border-radius:3px;margin:2px;">${c}</code>`).join(' ');
+            html += `<div style="margin-top:6px;font-size:11px;color:#6b7280;">点击下方"🔧 迁移数据库"按钮自动补齐这些列。</div></div>`;
+        }
+        html += '<div style="max-height:50vh;overflow-y:auto;border:1px solid #e5e7eb;border-radius:6px;">';
+        html += '<table style="width:100%;font-size:11px;border-collapse:collapse;">';
+        html += '<thead><tr style="background:#f9fafb;"><th style="padding:6px;text-align:left;">列名</th><th style="padding:6px;">类型</th><th style="padding:6px;">允许空</th><th style="padding:6px;">注释</th></tr></thead><tbody>';
+        for (const col of d.columns) {
+            const isReq = d.required_missing.includes(col.COLUMN_NAME) || ['winner','win_amount','winner_contact','industry','buyer_type','doc_get_time','buyer_address','agent_address','max_price'].includes(col.COLUMN_NAME);
+            html += `<tr style="border-top:1px solid #f3f4f6;${isReq ? 'background:#fefce8;' : ''}">`;
+            html += `<td style="padding:4px 8px;font-family:monospace;">${col.COLUMN_NAME}</td>`;
+            html += `<td style="padding:4px;text-align:center;color:#6b7280;">${col.DATA_TYPE}${col.COLUMN_DEFAULT ? ' default=' + col.COLUMN_DEFAULT : ''}</td>`;
+            html += `<td style="padding:4px;text-align:center;color:${col.IS_NULLABLE === 'YES' ? '#6b7280' : '#ef4444'};">${col.IS_NULLABLE}</td>`;
+            html += `<td style="padding:4px 8px;color:#6b7280;font-size:10px;">${col.COLUMN_COMMENT || ''}</td>`;
+            html += '</tr>';
+        }
+        html += '</tbody></table></div>';
+        el.innerHTML = html;
+    } catch (e) {
+        el.innerHTML = `<div style="color:#ef4444;">检查异常: ${e.message}</div>`;
+    }
+}
+
+async function runMigrate() {
+    if (!confirm('确认执行数据库迁移？\n将自动检查并补齐 bid_info 表所有缺失的列。\n此操作安全（已存在的列不会被修改）。')) return;
+    const el = document.getElementById('diagnoseContent');
+    el.innerHTML = '<div style="color:#888;">正在迁移...</div>';
+    try {
+        const res = await apiPost('/admin/collector/migrate');
+        const d = res.data || {};
+        const added = d.added || [];
+        const existed = d.existed || [];
+        const errors = d.errors || [];
+        const indexes = d.indexes || [];
+        let html = `<div style="margin-bottom:12px;padding:8px;background:${res.code === 0 ? '#ecfdf5' : '#fff7ed'};border-radius:6px;">`;
+        html += `<strong>${res.message}</strong></div>`;
+        if (added.length > 0) {
+            html += `<div style="margin-bottom:8px;"><strong style="color:#10b981;">✓ 新增列 (${added.length}):</strong><br>`;
+            html += added.map(c => `<code style="background:#dcfce7;padding:2px 8px;border-radius:3px;margin:2px;display:inline-block;">${c}</code>`).join(' ');
+            html += '</div>';
+        }
+        if (existed.length > 0) {
+            html += `<div style="margin-bottom:8px;color:#6b7280;font-size:12px;">已存在的列 (${existed.length}): ${existed.join(', ')}</div>`;
+        }
+        if (indexes.length > 0) {
+            html += `<div style="margin-bottom:8px;"><strong style="color:#10b981;">✓ 新增索引:</strong> ${indexes.join(', ')}</div>`;
+        }
+        if (errors.length > 0) {
+            html += `<div style="margin-bottom:8px;padding:8px;background:#fef2f2;border-radius:6px;border-left:3px solid #ef4444;">`;
+            html += `<strong style="color:#ef4444;">✗ 失败 (${errors.length}):</strong><br>`;
+            for (const err of errors) {
+                html += `<div style="color:#ef4444;font-family:monospace;font-size:11px;">${err}</div>`;
+            }
+            html += '</div>';
+        }
+        el.innerHTML = html;
+    } catch (e) {
+        el.innerHTML = `<div style="color:#ef4444;">迁移异常: ${e.message}</div>`;
+    }
+}
+
+// ========== Proxy ==========
+async function showProxyModal() {
+    openModal('proxyModal');
+    await loadProxyStatus();
+}
+
+async function loadProxyStatus() {
+    try {
+        const res = await apiGet('/admin/collector/proxy/status');
+        if (res.code !== 0) { alert('加载失败: ' + res.message); return; }
+        const d = res.data;
+        const enabled = d.enabled;
+        document.getElementById('proxyEnabled').textContent = enabled ? '✓ 已启用' : '✗ 未启用';
+        document.getElementById('proxyEnabled').style.color = enabled ? '#10b981' : '#9ca3af';
+        document.getElementById('proxyPoolSize').textContent = d.pool_size;
+        document.getElementById('proxyCooled').textContent = d.cooled_count;
+        document.getElementById('proxyTotalReq').textContent = d.total_requested;
+        document.getElementById('proxyTotalRot').textContent = d.total_rotated;
+        document.getElementById('proxyPoolCount').textContent = d.pool_size;
+        document.getElementById('proxyStatusTag').textContent = enabled ? '已启用' : '未启用';
+        document.getElementById('proxyStatusTag').style.color = enabled ? '#10b981' : '#9ca3af';
+        document.getElementById('proxyRefreshInt').textContent = d.config.refresh_interval;
+        document.getElementById('proxyStrategySelect').value = d.strategy;
+
+        const toggleBtn = document.getElementById('proxyToggleBtn');
+        if (enabled) {
+            toggleBtn.textContent = '🔴 停用代理';
+            toggleBtn.className = 'btn btn-danger';
+        } else {
+            toggleBtn.textContent = '🟢 启用代理';
+            toggleBtn.className = 'btn btn-success';
+        }
+
+        // 池列表
+        const poolEl = document.getElementById('proxyPoolContent');
+        if (d.pool && d.pool.length > 0) {
+            poolEl.innerHTML = d.pool.map(p => {
+                const okTag = p.fail_count === 0 ? '<span style="color:#10b981;">✓ 正常</span>' : `<span style="color:#f59e0b;">⚠ 失败 ${p.fail_count} 次</span>`;
+                return `<div style="display:grid;grid-template-columns:1fr 80px 80px 80px;padding:4px 8px;border-bottom:1px solid #f3f4f6;">
+                    <span style="font-family:monospace;">${p.ip}:${p.port}</span>
+                    <span style="color:#6b7280;">用 ${p.total_used}</span>
+                    <span style="color:#10b981;">成 ${p.total_success}</span>
+                    <span>${okTag}</span>
+                </div>`;
+            }).join('');
+        } else {
+            poolEl.innerHTML = '<div style="padding:20px;color:#888;text-align:center;">' + (enabled ? '池空, 点击"⚡ 立即拉新IP"' : '未启用代理') + '</div>';
+        }
+
+        // 上次刷新信息
+        if (d.last_refresh) {
+            const ago = d.last_refresh_ago_sec;
+            const agoText = ago < 60 ? `${ago.toFixed(0)}秒前` : `${(ago/60).toFixed(1)}分钟前`;
+            const errText = d.last_refresh_error ? ` <span style="color:#ef4444;">(${d.last_refresh_error})</span>` : '';
+            const head = document.getElementById('proxyPoolContent');
+            head.insertAdjacentHTML('afterbegin', `<div style="padding:6px 8px;background:#fef9c3;border-bottom:1px solid #fde68a;font-size:11px;">⏰ 上次刷新: ${agoText}, 新增 ${d.last_refresh_count} 个${errText}</div>`);
+        }
+    } catch (e) {
+        alert('加载异常: ' + e.message);
+    }
+}
+
+async function toggleProxy() {
+    const isEnabled = document.getElementById('proxyEnabled').textContent.includes('✓');
+    const url = isEnabled ? '/admin/collector/proxy/disable' : '/admin/collector/proxy/enable';
+    try {
+        const res = await apiPost(url);
+        alert(res.message);
+        await loadProxyStatus();
+    } catch (e) {
+        alert('操作失败: ' + e.message);
+    }
+}
+
+async function refreshProxy() {
+    const btn = event.target;
+    btn.disabled = true; btn.textContent = '⏳ 拉取中...';
+    try {
+        const res = await apiPost('/admin/collector/proxy/refresh');
+        alert(res.message);
+        await loadProxyStatus();
+    } catch (e) {
+        alert('拉取失败: ' + e.message);
+    } finally {
+        btn.disabled = false; btn.textContent = '⚡ 立即拉新IP';
+    }
+}
+
+async function testProxy() {
+    const el = document.getElementById('proxyTestContent');
+    el.innerHTML = '<div style="padding:20px;color:#888;text-align:center;">⏳ 正在测试...</div>';
+    try {
+        const res = await apiPost('/admin/collector/proxy/test', { n: 5 });
+        if (res.code !== 0) { el.innerHTML = `<div style="color:#ef4444;">测试失败: ${res.message}</div>`; return; }
+        const d = res.data;
+        let html = '<div style="padding:6px 8px;background:#f9fafb;border-bottom:1px solid #e5e7eb;font-size:11px;"><strong>单点测试:</strong></div>';
+        if (d.single.ok) {
+            html += `<div style="padding:6px 8px;color:#10b981;background:#ecfdf5;">✓ ${d.single.proxy} → ${d.single.test_url} 状态 ${d.single.status}, 延迟 ${d.single.latency_ms}ms</div>`;
+        } else {
+            html += `<div style="padding:6px 8px;color:#ef4444;background:#fef2f2;">✗ ${d.single.proxy || ''} 失败: ${d.single.error || '状态码 ' + d.single.status}</div>`;
+        }
+        html += '<div style="padding:6px 8px;background:#f9fafb;border-bottom:1px solid #e5e7eb;font-size:11px;"><strong>批量测试:</strong></div>';
+        for (const r of d.pool) {
+            if (r.ok) {
+                html += `<div style="padding:4px 8px;color:#10b981;">✓ ${r.proxy} 状态 ${r.status}, ${r.latency_ms}ms</div>`;
+            } else {
+                html += `<div style="padding:4px 8px;color:#ef4444;">✗ ${r.proxy} ${r.error || '状态 ' + r.status}</div>`;
+            }
+        }
+        el.innerHTML = html;
+    } catch (e) {
+        el.innerHTML = `<div style="color:#ef4444;">测试异常: ${e.message}</div>`;
+    }
+}
+
+async function setProxyStrategy() {
+    const strategy = document.getElementById('proxyStrategySelect').value;
+    try {
+        const res = await apiPost('/admin/collector/proxy/strategy', { strategy });
+        alert(res.message);
+    } catch (e) {
+        alert('切换失败: ' + e.message);
+    }
 }
 
 // ========== API Keys ==========

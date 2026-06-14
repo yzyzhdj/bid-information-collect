@@ -70,6 +70,7 @@ class SpiderTaskManager:
                 "started_at": None,
                 "finished_at": None,
                 "collected": 0,
+                "skipped": 0,
                 "error": None,
                 "thread": None,
             }
@@ -88,7 +89,10 @@ class SpiderTaskManager:
                     "started_at": task["started_at"].isoformat() if task["started_at"] else None,
                     "finished_at": task["finished_at"].isoformat() if task["finished_at"] else None,
                     "collected": task["collected"],
-                    "error": task["error"],
+                    "skipped": task.get("skipped", 0),
+                    "error": task.get("error"),
+                    "error_traceback": task.get("error_traceback"),
+                    "error_location": task.get("error_location"),
                 })
         return result
 
@@ -106,7 +110,10 @@ class SpiderTaskManager:
                 "started_at": task["started_at"].isoformat() if task["started_at"] else None,
                 "finished_at": task["finished_at"].isoformat() if task["finished_at"] else None,
                 "collected": task["collected"],
-                "error": task["error"],
+                "skipped": task.get("skipped", 0),
+                "error": task.get("error"),
+                "error_traceback": task.get("error_traceback"),
+                "error_location": task.get("error_location"),
             }
 
     def start_task(self, name, max_pages=5):
@@ -125,6 +132,7 @@ class SpiderTaskManager:
             task["started_at"] = datetime.now()
             task["finished_at"] = None
             task["collected"] = 0
+            task["skipped"] = 0
             task["error"] = None
 
             thread = threading.Thread(
@@ -237,38 +245,76 @@ class SpiderTaskManager:
 
             original_save = spider.save_bid
             collected = [0]
+            skipped = [0]
+            page_count = [0]
 
             def counting_save(bid_data):
                 if self.should_stop(name):
+                    return False
+                title = bid_data.get("title", "")[:80]
+                url = bid_data.get("url", "")
+                # 先检查 url_hash 是否已存在
+                url_hash = spider.compute_url_hash(url)
+                existing = db_manager.query_one(
+                    "SELECT id FROM bid_info WHERE url_hash = %s", (url_hash,)
+                )
+                if existing:
+                    skipped[0] += 1
+                    self.add_log(name, f"⏭ 跳过(已存在): {title}", "skip",
+                                 detail={"url": url, "title": bid_data.get("title", ""), "bid_id": existing['id']})
                     return False
                 result = original_save(bid_data)
                 if result:
                     collected[0] += 1
                     with self._tasks_lock:
                         task["collected"] = collected[0]
-                        task["progress"] = f"已采集 {collected[0]} 条"
-                    if collected[0] % 10 == 0:
-                        self.add_log(name, f"已采集 {collected[0]} 条数据...", "info")
+                        task["skipped"] = skipped[0]
+                        task["progress"] = f"已采集 {collected[0]} 条 (跳过 {skipped[0]})"
+                    # 获取插入的 bid_id
+                    try:
+                        last_id = db_manager.query_one("SELECT LAST_INSERT_ID() AS id")
+                        bid_id = last_id['id'] if last_id else None
+                    except Exception:
+                        bid_id = None
+                    self.add_log(name, f"✓ 保存 #{collected[0]}: {title}", "success",
+                                 detail={"url": url, "title": bid_data.get("title", ""), "bid_id": bid_id})
                 return result
 
             spider.save_bid = counting_save
 
+            # 包装 fetch_list 加页面级日志
+            original_fetch_list = spider.fetch_list
+
+            def logging_fetch_list(*args, **kwargs):
+                page = kwargs.get("page") or (args[0] if args else "?")
+                page_count[0] += 1
+                self.add_log(name, f"📄 抓取第 {page} 页列表...", "page",
+                             detail={"page": page})
+                html = original_fetch_list(*args, **kwargs)
+                if not html:
+                    self.add_log(name, f"❌ 第 {page} 页列表获取失败", "error",
+                                 detail={"page": page})
+                return html
+
+            spider.fetch_list = logging_fetch_list
+
             with self._tasks_lock:
                 task["progress"] = f"开始采集 (最多 {max_pages} 页)"
 
-            self.add_log(name, f"开始采集，预计最多 {max_pages} 页", "info")
+            self.add_log(name, f"🚀 启动采集, 预计最多 {max_pages} 页", "info")
 
             count = spider.run(max_pages=max_pages)
 
             with self._tasks_lock:
                 if self.should_stop(name):
                     task["status"] = "stopped"
-                    task["progress"] = f"已停止 (采集 {count} 条)"
+                    task["progress"] = f"已停止 (新增 {count} 条, 跳过 {skipped[0]} 条)"
                 else:
                     task["status"] = "completed"
-                    task["progress"] = f"完成 (共 {count} 条)"
+                    task["progress"] = f"完成 (新增 {count} 条, 跳过 {skipped[0]} 条)"
 
                 task["collected"] = count
+                task["skipped"] = skipped[0]
                 task["finished_at"] = datetime.now()
 
                 self._task_history.append({
@@ -277,24 +323,39 @@ class SpiderTaskManager:
                     "started_at": task["started_at"].isoformat() if task["started_at"] else None,
                     "finished_at": task["finished_at"].isoformat(),
                     "collected": count,
+                    "skipped": skipped[0],
                     "status": task["status"],
                 })
 
-            self.add_log(name, f"采集完成，共 {count} 条", "success")
-            logger.info(f"采集器 {task['label']} 完成, 采集 {count} 条")
+            self.add_log(name, f"🏁 采集结束: 新增 {count} 条, 跳过 {skipped[0]} 条, 共扫描 {page_count[0]} 页", "success")
+            logger.info(f"采集器 {task['label']} 完成, 新增 {count} 条, 跳过 {skipped[0]} 条")
 
         except Exception as e:
+            import traceback as _tb
+            import sys as _sys
+            tb_text = _tb.format_exc()
+            error_msg = f"{type(e).__name__}: {e}"
+            tb_last = _tb.extract_tb(_sys.exc_info()[2])[-1] if _sys.exc_info()[0] else None
+            tb_last_file = f"{tb_last.filename}:{tb_last.lineno} in {tb_last.name}" if tb_last else "?"
             with self._tasks_lock:
                 task["status"] = "error"
-                task["error"] = str(e)
+                task["error"] = error_msg
+                task["error_traceback"] = tb_text
+                task["error_location"] = tb_last_file
                 task["finished_at"] = datetime.now()
-            self.add_log(name, f"采集异常: {str(e)}", "error")
-            logger.error(f"采集器 {name} 运行异常: {e}")
+            self.add_log(name, f"💥 采集异常: {error_msg}  ({tb_last_file})", "error",
+                         detail={"error": error_msg, "traceback": tb_text[-2000:]})
+            logger.error(f"采集器 {name} 运行异常: {e}\n{tb_text}")
 
     def get_history(self, limit=50):
         return self._task_history[-limit:]
 
-    def add_log(self, spider_name, message, level="info"):
+    def add_log(self, spider_name, message, level="info", detail=None):
+        """
+        添加一条实时日志
+        level: info | success | error | skip | page | warn
+        detail: 附加数据 (如 url, title, id) 用于前端展示
+        """
         with self._logs_lock:
             log_entry = {
                 "time": datetime.now().isoformat(),
@@ -302,13 +363,42 @@ class SpiderTaskManager:
                 "level": level,
                 "message": message
             }
+            if detail:
+                log_entry.update(detail)
             self._realtime_logs.append(log_entry)
-            if len(self._realtime_logs) > 200:
-                self._realtime_logs = self._realtime_logs[-200:]
+            if len(self._realtime_logs) > 1000:
+                self._realtime_logs = self._realtime_logs[-1000:]
 
-    def get_realtime_logs(self, limit=50):
+    def get_realtime_logs(self, limit=200, level=None, spider=None):
+        """
+        获取实时日志，支持按 level / spider 过滤
+        """
         with self._logs_lock:
-            return self._realtime_logs[-limit:]
+            logs = list(self._realtime_logs)
+        if spider:
+            logs = [l for l in logs if l.get("spider") == spider]
+        if level:
+            logs = [l for l in logs if l.get("level") == level]
+        return logs[-limit:]
+
+    def get_log_summary(self):
+        """日志统计汇总"""
+        with self._logs_lock:
+            logs = list(self._realtime_logs)
+        summary = {
+            "total": len(logs),
+            "success": 0, "error": 0, "info": 0,
+            "skip": 0, "page": 0, "warn": 0,
+        }
+        spiders = {}
+        for l in logs:
+            lv = l.get("level", "info")
+            if lv in summary:
+                summary[lv] += 1
+            sp = l.get("spider", "unknown")
+            spiders[sp] = spiders.get(sp, 0) + 1
+        summary["by_spider"] = spiders
+        return summary
 
     def clear_logs(self):
         with self._logs_lock:

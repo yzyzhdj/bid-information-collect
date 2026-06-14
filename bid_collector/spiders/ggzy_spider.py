@@ -145,11 +145,22 @@ class GgzySpider(BaseSpider):
         try:
             data = json.loads(html)
         except json.JSONDecodeError:
-            logger.warning(f"[{self.name}] 列表数据非JSON格式")
+            logger.warning(f"[{self.name}] 列表数据非JSON格式, 原文: {html[:200]}")
             return []
 
-        if data.get("code") != 200:
-            logger.warning(f"[{self.name}] API返回错误: code={data.get('code')}")
+        code = data.get("code")
+        if code != 200:
+            # 记录完整响应体（截断）便于诊断
+            raw = html[:500] if html else ""
+            msg = data.get("message") or data.get("msg") or ""
+            logger.warning(
+                f"[{self.name}] API返回错误: code={code}, msg={msg!r}, "
+                f"body[:500]={raw!r}"
+            )
+            # code=800 通常是限流/校验失败
+            if code in (800, 401, 403, 429):
+                # 限流: 返回特殊标记让上层重试
+                return {"__rate_limited__": True, "code": code, "message": msg}
             return []
 
         records = data.get("data", {}).get("records", [])
