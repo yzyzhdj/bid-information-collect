@@ -14,9 +14,32 @@ PAGE_SIZE = 20
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
     "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+    "Accept-Encoding": "gzip, deflate, br",
+    "Connection": "keep-alive",
+    "Upgrade-Insecure-Requests": "1",
+    "Sec-Fetch-Dest": "document",
+    "Sec-Fetch-Mode": "navigate",
+    "Sec-Fetch-Site": "none",
+    "Sec-Fetch-User": "?1",
+    "Sec-Ch-Ua": '"Chromium";v="125", "Not.A/Brand";v="24"',
+    "Sec-Ch-Ua-Mobile": "?0",
+    "Sec-Ch-Ua-Platform": '"Windows"',
 }
+
+# 域名 -> Referer 映射
+REFERERS = {
+    "www.ggzy.gov.cn": "https://www.ggzy.gov.cn/",
+    "ggzyfw.fujian.gov.cn": "https://ggzyfw.fujian.gov.cn/",
+    "www.ccgp.gov.cn": "https://www.ccgp.gov.cn/",
+    "www.lzaee.cn": "https://www.lzaee.cn/",
+    "www.jxsggzy.cn": "https://www.jxsggzy.cn/",
+    "www.chinapsp.cn": "https://www.chinapsp.cn/",
+}
+
+# 限流/被封后, 等待多久再重试 (秒)
+RATE_LIMIT_RETRY_DELAYS = [30, 60, 120]  # 第一次 30s, 第二次 60s, 第三次 120s
 
 SCHEDULE_INTERVAL_HOURS = 4
 

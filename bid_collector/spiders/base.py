@@ -129,19 +129,35 @@ class BaseSpider(ABC):
 
     def request(self, url, method="GET", params=None, data=None, encoding=None, verify=True, force_new_proxy=False):
         """统一请求方法, 失败时自动换IP重试 (若启用代理)"""
+        from urllib.parse import urlparse
+        from bid_collector.config import REFERERS
+        parsed = urlparse(url)
+        domain = parsed.netloc
+        referer = REFERERS.get(domain, f"https://{domain}/")
+
         last_err = None
         for attempt in range(MAX_RETRIES):
             if self._should_stop():
                 return None
             try:
                 proxies = self._get_proxies()
+                # 用代理时, 每次都创建独立 session 避免 cookie/连接池指纹
+                if proxies:
+                    sess = requests.Session()
+                    sess.headers.update(HEADERS)
+                    sess.headers["Referer"] = referer
+                else:
+                    sess = self.session
+                    if "Referer" not in sess.headers:
+                        sess.headers["Referer"] = referer
+
                 kwargs = dict(params=params, timeout=REQUEST_TIMEOUT, verify=verify)
                 if proxies:
                     kwargs["proxies"] = proxies
                 if method == "GET":
-                    resp = self.session.get(url, **kwargs)
+                    resp = sess.get(url, **kwargs)
                 else:
-                    resp = self.session.post(url, data=data, **kwargs)
+                    resp = sess.post(url, data=data, **kwargs)
 
                 if encoding:
                     resp.encoding = encoding
@@ -522,7 +538,9 @@ class BaseSpider(ABC):
                 if rate_limited_count[0] >= 3:
                     logger.error(f"[{self.name}] 已连续 {rate_limited_count[0]} 次被限流 (code={code}), 停止本轮采集: {msg}")
                     break
-                wait_sec = 5 + rate_limited_count[0] * 10
+                # 退避策略: 30s, 60s, 120s
+                from bid_collector.config import RATE_LIMIT_RETRY_DELAYS
+                wait_sec = RATE_LIMIT_RETRY_DELAYS[min(rate_limited_count[0] - 1, len(RATE_LIMIT_RETRY_DELAYS) - 1)]
                 logger.warning(f"[{self.name}] API 限流 (code={code}), 等待 {wait_sec}s 后重试第 {page} 页...")
                 if self._should_stop():
                     break
