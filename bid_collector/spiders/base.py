@@ -518,6 +518,66 @@ class BaseSpider(ABC):
         else:
             logger.info(f"[{self.name}] 发现 {len(attachments)} 个附件，均下载失败，已保存链接")
 
+    def _should_skip_item(self, item, detail_text=None):
+        """统一过滤: 返回 (skip: bool, reason: str)
+        过滤规则:
+        1. 发布时间 > 今天 (未来的标讯, 显然是脏数据)
+        2. 标题是 "1"/纯数字/空/太短
+        3. 标题包含测试/占位关键词
+        4. 内容空/太短/是占位文字
+        """
+        from datetime import datetime, date
+        title = (item.get("title") or "").strip()
+        title_l = title.lower()
+
+        # 1. 标题过滤
+        if not title:
+            return True, "标题为空"
+        if title in ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"):
+            return True, f"标题是占位数字 ({title})"
+        if title.isdigit():
+            return True, f"标题是纯数字 ({title})"
+        if len(title) < 5:
+            return True, f"标题过短 ({len(title)} 字符): {title}"
+        # 测试/占位关键词
+        bad_words = ("test", "测试", "ceshi", "占位", "placeholder", "样例", "demo", "示例", "暂无")
+        for w in bad_words:
+            if w in title_l:
+                return True, f"标题含测试/占位词 ({w}): {title[:30]}"
+        # 重复字符 (如 "。。。。。" "------")
+        if len(set(title)) <= 2 and len(title) >= 6:
+            return True, f"标题是重复字符: {title[:30]}"
+
+        # 2. 发布时间过滤 (未来的日期)
+        pub = item.get("publish_date") or item.get("pub_date") or item.get("notice_pub_date")
+        if pub:
+            pub_str = str(pub).strip()
+            pub_date = None
+            for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%d", "%Y/%m/%d", "%Y.%m.%d"):
+                try:
+                    pub_date = datetime.strptime(pub_str[:19], fmt).date()
+                    break
+                except (ValueError, TypeError):
+                    continue
+            if pub_date:
+                today = date.today()
+                if pub_date > today:
+                    return True, f"发布时间在未来 ({pub_date} > 今天 {today}): {title[:30]}"
+
+        # 3. 内容过滤 (如果有 detail_text)
+        if detail_text is not None:
+            content = (detail_text or "").strip()
+            if not content:
+                return True, f"内容为空: {title[:30]}"
+            if len(content) < 30:
+                return True, f"内容过短 ({len(content)} 字符): {title[:30]} - {content[:30]}"
+            # 占位文字
+            placeholder_words = ("暂无内容", "暂无数据", "正在加载", "占位符", "敬请期待", "内容加载中", "无内容")
+            if any(w in content for w in placeholder_words) and len(content) < 100:
+                return True, f"内容是占位文字: {content[:30]}"
+
+        return False, ""
+
     def run(self, max_pages=5, **kwargs):
         logger.info(f"[{self.name}] 开始采集, 最大页数: {max_pages}")
         total_saved = 0
@@ -563,8 +623,14 @@ class BaseSpider(ABC):
                     break
 
                 item_title = item.get("title", "")
+                # 1. 过滤: 国土成交类型 (旧规则保留)
                 if "国土成交" in item_title:
                     logger.info(f"[{self.name}] 跳过国土成交类型: {item_title[:30]}")
+                    continue
+                # 2. 过滤: 标题/日期脏数据 (新规则, 在拉详情前先过滤)
+                skip, reason = self._should_skip_item(item)
+                if skip:
+                    logger.info(f"[{self.name}] 过滤跳过: {reason}")
                     continue
                 try:
                     detail_html = self.fetch_detail(item["url"])
@@ -573,8 +639,10 @@ class BaseSpider(ABC):
                         records = detail.get("_records", [])
                         if not records:
                             detail_content = detail.get("content", "")
-                            if not detail_content or len(detail_content.strip()) < 20:
-                                logger.info(f"[{self.name}] 公告内容为空，跳过: {item_title[:30]}")
+                            # 3. 过滤: 内容脏数据 (拉到详情后再过滤一次)
+                            skip2, reason2 = self._should_skip_item(item, detail_text=detail_content)
+                            if skip2:
+                                logger.info(f"[{self.name}] 过滤跳过: {reason2}")
                                 continue
                             item.update(detail)
                             if self.save_bid(item):
@@ -587,6 +655,12 @@ class BaseSpider(ABC):
                                 merged.update(record)
                                 if "title" not in record or not record["title"]:
                                     merged["title"] = item.get("title", "")
+                                # 过滤 (应用到 merged 后)
+                                rec_text = merged.get("content", "") or merged.get("description", "")
+                                skip3, reason3 = self._should_skip_item(merged, detail_text=rec_text)
+                                if skip3:
+                                    logger.info(f"[{self.name}] 过滤跳过: {reason3}")
+                                    continue
                                 if self.save_bid(merged):
                                     total_saved += 1
                     time.sleep(REQUEST_DELAY)
