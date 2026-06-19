@@ -177,6 +177,21 @@ class CcgpSpider(BaseSpider):
         sections = self._parse_sections(soup, text)
         if sections:
             result["sections"] = sections
+            # 从 sections 中提取 top-level winner/win_amount (用于 中标公告 顶层显示)
+            for s in sections:
+                content = s.get("section_content", "")
+                if "中标人" in content and not result.get("winner"):
+                    m = re.search(r"中标人[：:]\s*(.+?)(?:;|;|详见|$)", content)
+                    if m:
+                        result["winner"] = m.group(1).strip()[:200]
+                # 优先从 section 表格的 win_amount 列提取
+                if s.get("win_amount") and not result.get("win_amount"):
+                    result["win_amount"] = s["win_amount"]
+                if s.get("estimated_price") and not result.get("win_amount"):
+                    result["win_amount"] = s["estimated_price"]
+                # 第一个有数据的标段即停止
+                if result.get("winner") and result.get("win_amount"):
+                    break
 
         attachments = self._extract_attachments(soup, url)
         if attachments:
@@ -283,20 +298,43 @@ class CcgpSpider(BaseSpider):
                     break
 
         if not result.get("deadline"):
+            # 关键: 用 [ \t]* 不用 \s*, 防止 \n数字 残留
+            # 兼容三种格式: 14点00分 / 14:00:00 / 14:00
             m = re.search(
-                r"(?:截止时间|递交.*?截止时间|投标截止时间)[：:]\s*(\d{4}年\d{1,2}月\d{1,2}日\s*\d{1,2}[时:点]\d{1,2}分?)",
+                r"(?:截止时间|递交.*?截止时间|投标截止时间)[：:][\s\S]{0,40}?(\d{4}年\d{1,2}月\d{1,2}日[ \t]*\d{1,2}(?:[时:点]\d{1,2}(?:分?|:\d{1,2})?)?)",
                 text,
             )
             if m:
                 result["deadline"] = m.group(1).strip()
+            else:
+                # 兜底: 关键词后允许任意字符, 抓第一个日期
+                m = re.search(
+                    r"(?:截止时间|递交.*?截止时间|投标截止时间)[：:][\s\S]{0,80}?(\d{4}年\d{1,2}月\d{1,2}日)",
+                    text,
+                )
+                if m:
+                    result["deadline"] = m.group(1).strip()
+
+        # 兜底: 投标截止时间就是开标时间, 若已识别 open_bid_time 但 deadline 仍为空则复用
+        if not result.get("deadline") and result.get("open_bid_time"):
+            result["deadline"] = result["open_bid_time"]
 
         if not result.get("open_bid_time"):
+            # 关键: 用 [ \t]* 不用 \s*, 防止把后续 \n数字 吃进来
             m = re.search(
-                r"开标时间[：:]\s*(\d{4}年\d{1,2}月\d{1,2}日\s*\d{1,2}[时:点]\d{1,2}分?)",
+                r"开标时间[：:][ \t]*(\d{4}年\d{1,2}月\d{1,2}日[ \t]*\d{1,2}[时:点]\d{1,2}分?)",
                 text,
             )
             if m:
                 result["open_bid_time"] = m.group(1).strip()
+            else:
+                # 兜底: 允许 (空格/换行) 但只用第一个日期
+                m = re.search(
+                    r"开标时间[：:][\s\S]{0,15}?(\d{4}年\d{1,2}月\d{1,2}日)",
+                    text,
+                )
+                if m:
+                    result["open_bid_time"] = m.group(1).strip()
 
         if not result.get("bidding_method"):
             m = re.search(r"(?:采购方式|招标方式)[：:]\s*(\S+)", text)
@@ -340,6 +378,65 @@ class CcgpSpider(BaseSpider):
                     result["project_number"] = m.group(1).strip()
                     break
 
+        # 中标公告字段 (仅适用于 中标公告/成交公告/中标结果)
+        # 1) winner (供应商名称) — 出现在 "三、中标(成交)信息" 段 (中央公告格式)
+        if not result.get("winner"):
+            # 1a) "供应商名称:xxx" 形式 (中央公告)
+            m = re.search(r"供应商名称[：:]\s*([^\n]+)", text)
+            # 1c) "中标人:xxx" 形式 (其它变体)
+            if not m:
+                m = re.search(r"中标人[：:]\s*([^\n,，;；]+)", text)
+            if m:
+                val = m.group(1).strip()
+                # 截断到 "供应商地址" 之前
+                val = re.split(r"(?:供应商地址|地\s*址|联系人|电话)", val, maxsplit=1)[0].strip()
+                # 过滤明显错误 (地址/数字/过短)
+                if val and len(val) >= 2 and val not in ("/", "-", "无", "无供应商"):
+                    if not re.match(r"^[\d,，\.]+$", val):  # 不是纯数字
+                        result["winner"] = val[:200]
+
+        # 2) win_amount (中标(成交)金额 / 总中标金额)
+        if not result.get("win_amount"):
+            # 多种格式兼容
+            patterns = [
+                # 中央公告: "中标（成交）金额：1071.0946380（万元）"
+                r"中标[（(]成交[）)]\s*金额[：:]?\s*"
+                r"(￥)?\s*([\d,，]+\.?\d*\s*"
+                r"(?:[（(]\s*(?:万\s*元|元|人民币)\s*[）)]|\s*(?:万元|元|人民币)))",
+                # 地方公告: "总中标金额: ￥3918.500000 万元（人民币）"
+                r"总中标金额[：:]?\s*"
+                r"(￥)?\s*([\d,，]+\.?\d*\s*"
+                r"(?:[（(]\s*(?:万\s*元|元|人民币)\s*[）)]|\s*(?:万元|元|人民币)))",
+                # 通用: "中标金额: 123 万元"
+                r"(?:成交金额|中标金额|成交价|中标价|投标报价)[：:]?\s*"
+                r"(￥)?\s*([\d,，]+\.?\d*\s*"
+                r"(?:[（(]\s*(?:万\s*元|元|人民币)\s*[）)]|\s*(?:万元|元|人民币)))",
+                # 元单位 (无 万)
+                r"中标[（(]成交[）)]\s*金额[：:]?\s*"
+                r"(￥)?\s*([\d,，]+\.?\d*\s*元)",
+            ]
+            for pat in patterns:
+                m = re.search(pat, text)
+                if m:
+                    # 拼接金额和单位
+                    val = (m.group(1) or "") + m.group(2)
+                    result["win_amount"] = val.strip()[:200]
+                    break
+
+        # 3) winner_contact (项目联系方式 = 项目联系人 + 电话)
+        if not result.get("winner_contact"):
+            m_name = re.search(r"项目联系人[：:]\s*([^\n]+)", text)
+            m_tel = re.search(r"项目联系电话[：:]\s*([\d\-]+)", text)
+            if not m_tel:
+                m_tel = re.search(r"电\s*话[：:]\s*(\d[\d\-\s（）\(\)]{5,30})", text)
+            parts = []
+            if m_name:
+                parts.append(m_name.group(1).strip())
+            if m_tel:
+                parts.append(m_tel.group(1).strip())
+            if parts:
+                result["winner_contact"] = " ".join(parts)[:200]
+
         return result
 
     def _parse_sections(self, soup, text):
@@ -364,6 +461,10 @@ class CcgpSpider(BaseSpider):
             first_cell_text = first_data_cells[0].get_text(strip=True)
             is_summary = first_cell_text in summary_labels or len(first_data_cells) == 1
 
+            # DEBUG
+            import sys as _sys
+            _sys.stderr.write(f"[DEBUG] table: rows={len(rows)} first_cell_text={first_cell_text[:20]!r} is_summary={is_summary} cells={len(first_data_cells)}\n")
+
             if is_summary:
                 continue
 
@@ -379,6 +480,10 @@ class CcgpSpider(BaseSpider):
                         col_map["package_number"] = idx
                     elif "估算" in h or "预算金额" in h or "合同" in h and "价" in h:
                         col_map["estimated_price"] = idx
+                    elif ("中标" in h and "金额" in h) or ("成交" in h and "金额" in h):
+                        # 中标/成交金额列 — 用于提取 win_amount
+                        if "win_amount" not in col_map:
+                            col_map["win_amount"] = idx
                     elif "分类" in h:
                         col_map["section_category"] = idx
                     elif "招标类别" in h:
@@ -389,8 +494,11 @@ class CcgpSpider(BaseSpider):
                         col_map["qualification"] = idx
                     elif "标段内容" in h or "采购需求" in h:
                         col_map["section_content"] = idx
-                    elif "供应商" in h:
+                    elif ("供应商名称" in h or h == "供应商") and "supplier" not in col_map:
+                        # 优先匹配"供应商名称"或单独的"供应商"列 (排除"供应商地址"覆盖)
                         col_map["supplier"] = idx
+                    elif "供应商" in h and "地址" in h and "supplier_address" not in col_map:
+                        col_map["supplier_address"] = idx
                     elif "服务名称" in h or "货物名称" in h or "合同包名称" in h:
                         col_map["service_name"] = idx
                     elif "包组或产品名称" in h:
@@ -409,6 +517,11 @@ class CcgpSpider(BaseSpider):
                         col_map["max_price"] = idx
                     elif "备注" in h:
                         col_map["remark"] = idx
+
+                # DEBUG
+                import sys as _sys
+                _sys.stderr.write(f"[DEBUG] table idx={len(sections)} col_map={col_map}\n")
+                _sys.stderr.write(f"[DEBUG] header_texts={header_texts}\n")
 
                 for row in rows[1:]:
                     cells = row.select("td")
@@ -449,6 +562,9 @@ class CcgpSpider(BaseSpider):
                                 elif field == "max_price":
                                     if not section.get("estimated_price"):
                                         section["estimated_price"] = val
+                                elif field == "win_amount":
+                                    # 中标/成交金额列 — 保存到 section 的 win_amount 字段
+                                    section["win_amount"] = val
                                 elif field == "remark":
                                     section.setdefault("section_content", "")
                                     if section["section_content"]:

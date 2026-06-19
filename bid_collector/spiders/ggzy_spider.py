@@ -355,19 +355,21 @@ class GgzySpider(BaseSpider):
         ANNOUNCEMENT_CODES = {"0101", "0201", "0501"}
         RESULT_CODES = {"0104", "0202", "0504", "0505"}
 
+        # 收集招标阶段条目 (保留 tab_code, 用于决定 bid_type)
+        # 元组: (tab_code, item)
         announcement_items = []
         for tab_code in ANNOUNCEMENT_CODES:
             if tab_code in tab_items:
-                announcement_items.extend(tab_items[tab_code])
-
-        announcement_items.sort(key=lambda x: x.get("date", "") or "", reverse=False)
+                for it in tab_items[tab_code]:
+                    announcement_items.append((tab_code, it))
+        announcement_items.sort(key=lambda x: x[1].get("date", "") or "", reverse=False)
 
         result_items = []
         for tab_code in RESULT_CODES:
             if tab_code in tab_items:
                 result_items.extend(tab_items[tab_code])
 
-        for idx, ann_item in enumerate(announcement_items):
+        for idx, (tab_code, ann_item) in enumerate(announcement_items):
             detail_url = ann_item.get("url")
             ann_title = ann_item.get("title", "")
             ann_date = ann_item.get("date", "")
@@ -390,10 +392,21 @@ class GgzySpider(BaseSpider):
 
             final_title = ann_actual_title or self._clean_duplicated_title(ann_title)
 
+            # 修复: 根据 tab_code 映射为正确的 bid_type
+            # 之前硬编码为 "交易公告", 导致 0101/0201/0501 (招标/资审/采购公告) 全部被错标
+            # 现在用 INFORMATION_TYPE_MAP 反映真实 tab_code
+            bid_type = INFORMATION_TYPE_MAP.get(tab_code) or "交易公告"
+            notice_nature_map = {
+                "0101": "招标公告",
+                "0201": "招标公告",
+                "0501": "信息披露",
+            }
+            notice_nature = notice_nature_map.get(tab_code, "交易公告")
+
             record = {
-                "notice_nature": "交易公告",
+                "notice_nature": notice_nature,
                 "bidding_method": "公开招标",
-                "bid_type": "交易公告",
+                "bid_type": bid_type,
                 "content": ann_content,
                 "title": final_title,
                 "url": detail_url or base_url,
@@ -431,10 +444,57 @@ class GgzySpider(BaseSpider):
                         "url": result_detail_url or "",
                         "attachments": result_attachments,
                     }
+                    # 关联了结果公告时, 从结果中提取 winner/win_amount 写入主记录
+                    self._extract_winner_from_result(record, result_content)
 
             records.append(record)
 
         return records
+
+    def _extract_winner_from_result(self, record, result_content):
+        """从关联的中标/结果公告内容中提取 winner/win_amount 字段."""
+        if not result_content:
+            return
+        text = result_content
+        if "<" in text and ">" in text:
+            from bs4 import BeautifulSoup
+            text = BeautifulSoup(text, "lxml").get_text("\n", strip=True)
+
+        if not record.get("winner"):
+            # 多种中标人表述
+            for pat in (
+                r"中\s*标\s*人[：:]\s*([^\n,，;；]{2,100})",
+                r"中\s*标\s*单\s*位[：:]\s*([^\n,，;；]{2,100})",
+                r"中\s*标\s*供\s*应\s*商[：:]\s*([^\n,，;；]{2,100})",
+                r"成\s*交\s*人[：:]\s*([^\n,，;；]{2,100})",
+                r"供\s*应\s*商\s*名\s*称[：:]\s*([^\n,，;；]{2,100})",
+            ):
+                m = re.search(pat, text)
+                if m:
+                    val = m.group(1).strip()
+                    for stop in ("地址", "联系方式", "联系人", "电话"):
+                        if stop in val:
+                            val = val.split(stop)[0].strip()
+                    if val and val not in ("/", "-", "无", "无供应商"):
+                        record["winner"] = val[:200]
+                        break
+
+        if not record.get("win_amount"):
+            # 排除百分号 (折扣率), 排除明显非金额
+            patterns = [
+                r"中\s*标[（(]?\s*成\s*交[）)]?\s*金\s*额[（(]?\s*元\s*[）)]?\s*[（(]?\s*%?\s*[）)]?\s*[：:]\s*([0-9.,]+(?:\.[0-9]+)?)",
+                r"成\s*交\s*金\s*额[：:]\s*([0-9.,]+(?:\.[0-9]+)?)",
+                r"中\s*标\s*金\s*额[：:]\s*([0-9.,]+(?:\.[0-9]+)?)",
+                r"中\s*标\s*价[：:]\s*([0-9.,]+(?:\.[0-9]+)?)",
+            ]
+            for pat in patterns:
+                m = re.search(pat, text)
+                if m:
+                    val = m.group(1).strip()
+                    # 排除百分号 (折扣率) 和非数字
+                    if val and not val.endswith("%") and re.match(r"^[\d.,]+$", val):
+                        record["win_amount"] = val + "元"
+                        break
 
     def _parse_tab_items(self, soup):
         tab_items = {}

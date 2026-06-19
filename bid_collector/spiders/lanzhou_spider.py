@@ -183,6 +183,27 @@ class LanzhouSpider(BaseSpider):
             'Referer': 'https://lzggzyjy.lanzhou.gov.cn/jygk/002001/002001001/list.html',
         }
 
+    def _infer_category(self, item, category_cfg):
+        """根据 categorynum 前缀推断采购分类 (工程类/服务类/货物类/其他).
+
+        兰州 categorynum 前 6 位:
+          002001 工程建设 → 工程类
+          002002 政府采购 → 其他 (内容多样, 兜底为其他)
+          002003 权益类   → 其他
+          002004 县区交易 → 其他
+          002005 交通工程 → 工程类
+          002006 重大项目 → 工程类
+          002007 国企交易 → 其他
+        """
+        from bid_collector.spiders.bid_type_helper import infer_category_from_num_prefix
+        cn = item.get("categorynum", "")
+        if not cn:
+            name = category_cfg.get("name", "")
+            if "工程" in name or "建设" in name:
+                return "工程类"
+            return "其他"
+        return infer_category_from_num_prefix(cn)
+
     # ========== 搜索API方式 ==========
 
     def _search_api(self, categorynums, page=0, page_size=15):
@@ -721,15 +742,14 @@ class LanzhouSpider(BaseSpider):
                         "bidding_method": detail.get("bidding_method", "") if detail else "",
                         "supervisor": "",
                         "notice_nature": category["notice_nature"],
-                        "bid_type": category["bid_type"],
+                        "bid_type": category["name"],  # 公告类型 (如 招标/资审公告, 中标候选人公示)
+                        "category": self._infer_category(item, category),  # 采购分类 (工程类/服务类/货物类/其他)
                         "open_bid_time": "",
                         "province": "甘肃",
                         "city": "兰州",
                         "project_number": detail.get("project_number", "") if detail else "",
                         "content": content,
                         "transaction_result": "",
-                        "correction_content": "",
-                        "open_bid_record": "",
                         "parent_id": None,
                         "winner": winner,
                         "win_amount": win_amount,
@@ -866,15 +886,14 @@ class LanzhouSpider(BaseSpider):
                         "bidding_method": info.get("招标方式", ""),
                         "supervisor": "",
                         "notice_nature": category["notice_nature"],
-                        "bid_type": category["bid_type"],
+                        "bid_type": category["name"],  # 公告类型 (如 招标/资审公告, 中标候选人公示)
+                        "category": self._infer_category(item, category),  # 采购分类 (工程类/服务类/货物类/其他)
                         "open_bid_time": "",
                         "province": "甘肃",
                         "city": "兰州",
                         "project_number": info.get("项目编号", "") or str(item.get("project_id", "")),
                         "content": info.get("项目概况", ""),
                         "transaction_result": info.get("资金来源", ""),
-                        "correction_content": "",
-                        "open_bid_record": "",
                         "parent_id": None,
                         "winner": "",
                         "win_amount": "",

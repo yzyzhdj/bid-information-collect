@@ -60,15 +60,8 @@ CJGS_CATEGORYNUMS = [
 ]
 
 SUBCATEGORY_MAP = {
-    "jygg": {"nums": JYGG_CATEGORYNUMS, "name": "交易公告", "bid_type": "工程类", "notice_nature": "招标公告"},
-    "cjgs": {"nums": CJGS_CATEGORYNUMS, "name": "成交公示", "bid_type": "工程类", "notice_nature": "中标公示"},
-}
-
-BID_TYPE_KEYWORDS = {
-    "工程": "工程类", "施工": "工程类", "监理": "工程类", "设计": "服务类",
-    "咨询": "服务类", "采购": "货物类", "货物": "货物类", "设备": "货物类",
-    "材料": "货物类", "服务": "服务类", "维修": "工程类", "改造": "工程类",
-    "建设": "工程类", "信息化": "服务类", "软件": "货物类",
+    "jygg": {"nums": JYGG_CATEGORYNUMS, "name": "交易公告", "category": "工程类", "notice_nature": "招标公告"},
+    "cjgs": {"nums": CJGS_CATEGORYNUMS, "name": "成交公示", "category": "工程类", "notice_nature": "中标公示"},
 }
 
 
@@ -196,15 +189,6 @@ class JiangxiSpider(BaseSpider):
         }]}
 
     # ----------------------------- 字段提取 -----------------------------
-    @staticmethod
-    def _classify_bid_type(text):
-        if not text:
-            return "其他类"
-        for kw, cat in BID_TYPE_KEYWORDS.items():
-            if kw in text:
-                return cat
-        return "其他类"
-
     def _extract_fields(self, text):
         """从 text 提取标准字段（兼容 div.text 段落格式）
 
@@ -274,16 +258,79 @@ class JiangxiSpider(BaseSpider):
         # 切分:得到每段
         segments = [s.strip() for s in normalized.split("\n") if s.strip()]
 
+        # ===== 第三步: 合并 "1." 单独成段 + 下一段  =====
+        # 当 HTML 中 1. 标号独占一段(如 <p>1.</p><p>招标人信息</p>),
+        # get_text 切出 "1." 和 "招标人信息" 两段, 需合并为 "1.招标人信息" 以匹配 label 段标
+        merged = []
+        i = 0
+        while i < len(segments):
+            seg = segments[i]
+            # 纯数字+点: "1." "2." "10." 等
+            if re.match(r"^\d{1,2}\.?\s*$", seg) and i + 1 < len(segments):
+                seg = seg + segments[i + 1]
+                i += 2
+            else:
+                i += 1
+            merged.append(seg.strip())
+        segments = [s for s in merged if s]
+
+        # ===== 第四步: 合并"地址/电话"延续段  =====
+        # 当 <p>地址：xxx</p><p>2</p><p>号楼</p><p>12</p><p>层</p> 形式的地址被切到多段,
+        # 把后续短段(纯数字+号层街室楼等)拼到前一段
+        # 规则: 上一段以 "地址[：:]" / "联系电话[：:]" / "电话[：:]" / "联系人[：:]" 结尾, 后面连续短段(<=10字 + 无冒号)
+        continuation_keys = (
+            "地址", "联系电话", "电话", "联系人", "邮箱", "邮政编码"
+        )
+        merged2 = []
+        i = 0
+        # 短段黑名单: 单独成段时不是地址延续 (应保持独立)
+        CONTINUATION_DENY = {
+            "联系", "邮箱", "项目", "采购人", "招标人", "监督", "项目编号",
+            "邮政编码", "联系人", "代理", "监督单位", "项目联系方式",
+            "招标方式", "采购方式", "总预算", "最高限价", "联系电话", "电话",
+        }
+        while i < len(segments):
+            seg = segments[i]
+            # 检查是否以 "key[：:]" 开头 (含联系方式字段)
+            is_field_start = False
+            for k in continuation_keys:
+                if re.match(rf"^{re.escape(k)}\s*[：:]", seg):
+                    is_field_start = True
+                    break
+            if is_field_start:
+                # 拼接到下一段(若是短段)
+                j = i + 1
+                while j < len(segments):
+                    nxt = segments[j]
+                    # 停止条件: 下一段是数字段标/含冒号的字段段
+                    if re.match(r"^\d{1,2}\.\s*", nxt) or "：" in nxt or ":" in nxt:
+                        break
+                    # 停止条件: 下一段太长(>15字)且不是数字
+                    if len(nxt) > 15 and not re.match(r"^[\d\s一二三四五六七八九十]+$", nxt):
+                        break
+                    # 停止条件: 短段黑名单 (联系, 监督 等)
+                    if nxt.strip() in CONTINUATION_DENY:
+                        break
+                    seg = seg + nxt
+                    j += 1
+                merged2.append(seg)
+                i = j
+            else:
+                merged2.append(seg)
+                i += 1
+        segments = merged2
+
         def find_in_segments(key_pattern):
             """在每段内找 key:value"""
             # 通用 stop words: 截断到下一个常见字段名（应对无\n\s{2,}的情况）
+            # 关键: 加入中文/英文右括号截断, 防止 "项目编号：XXX）的后续说明" 过度提取
             stop = (r"\s{2,}|\s*项目名称\s*[：:]\s*|\s*项目编号\s*[：:]\s*|\s*预算金额\s*[：:]\s*|"
                     r"\s*最高限价.*?[：:]\s*|\s*采购需求\s*[：:]\s*|\s*合同履行期限\s*[：:]\s*|"
                     r"\s*采购方式\s*[：:]\s*|\s*联系人\s*[：:]\s*|\s*联系方式\s*[：:]\s*|"
                     r"\s*电话\s*[：:]\s*|\s*地址\s*[：:]\s*|\s*邮箱\s*[：:]\s*|\s*名称\s*[：:]\s*|"
                     r"\s*保证金\s*[：:]\s*|\s*数量\s*[：:]\s*|\s*单位\s*[：:]\s*|"
                     r"\s*本项目.*?[：:]\s*|\s*是否.*?[：:]\s*|"
-                    r"[一二三四五六七八九十]、|\d+\.\s*[\u4e00-\u9fa5]")
+                    r"[)）]|\d+\.\s*[\u4e00-\u9fa5]|\d+\.\s+\d")
             for seg in segments:
                 m = re.search(key_pattern + r"[：:]\s*(.{1,200}?)(?=" + stop + r"|$)", seg)
                 if m:
@@ -294,6 +341,8 @@ class JiangxiSpider(BaseSpider):
                         r"采购方式|联系人|联系方式|电话|地址|邮箱|名称|保证金|数量|单位",
                         val
                     )[0].strip()
+                    # 清理尾部 \n 及其后跟随的非时间字符 (如 "2026年6月30日10点00分\n5")
+                    val = re.sub(r"\s*[\r\n]+\s*\S*$", "", val)
                     if val and len(val) >= 2:
                         return val
             return None
@@ -313,19 +362,21 @@ class JiangxiSpider(BaseSpider):
             result["budget"] = (result["max_price"] + "元")[:200]
 
         # 招标人/采购人 名称（在"采购人信息名称："）
-        # 1. 优先在每段中匹配"采购人信息"段
+        # 1. 优先在每段中匹配"采购人信息"段 / "招标人信息"段
         buyer_idx = -1
         for i, seg in enumerate(segments):
             # 排除正文里偶然包含"采购人"的情况, 只在以下情形进入:
-            #   a) 段内含 "采购人信息" 或 "采购人 信息"
-            #   b) 段首是数字+点+采购人 开头
+            #   a) 段内含 "采购人信息"/"招标人信息" 或 "采购人 信息"/"招标人 信息"
+            #   b) 段首是数字+点+采购人/招标人 开头
+            #   c) 段首是 "采购人"/"招标人" + 冒号
             is_label_seg = (
                 "采购人信息" in seg or "采购人 信息" in seg or
-                re.match(r"^[\d]+\.\s*采购人", seg.strip()) or
-                re.match(r"^采购人\s*名\s*称[：:]", seg.strip())
+                "招标人信息" in seg or "招标人 信息" in seg or
+                re.match(r"^[\d]+\.\s*(?:采购人|招标人)", seg.strip()) or
+                re.match(r"^(?:采购人|招标人)\s*名\s*称[：:]", seg.strip())
             )
             if is_label_seg:
-                m = re.search(r"采购人(?:\s*信息)?\s*名\s*称[：:]\s*(.{2,200}?)$", seg)
+                m = re.search(r"(?:采购人|招标人)(?:\s*信息)?\s*名\s*称[：:]\s*(.{2,200}?)$", seg)
                 if m:
                     # 强制从第一个 "地址" / "联系方式" / "电话" 等关键词处切分
                     raw = m.group(1).strip()
@@ -336,20 +387,35 @@ class JiangxiSpider(BaseSpider):
                     )
                     name = parts[0].strip()
                     # 截止到下一个数字段标(2. 3. 等)或关键词
-                    name = re.split(r"\d+\.\s|代理机构|监督|采购代理机构|采购人\s+2", name)[0].strip()
+                    name = re.split(r"\d+\.\s|代理机构|监督|采购代理机构|采购人\s+2|招标人\s+2", name)[0].strip()
                     if name:
                         result["buyer"] = name[:200]
                         buyer_idx = i
                 # 兼容新格式: "1.采购人信息" 后面是 "名称：xxx"（无冒号连接 label）
-                if buyer_idx < 0 and re.match(r"^[\d]+\.\s*采购人\s*信息\s*$", seg.strip()):
+                if buyer_idx < 0 and re.match(r"^[\d]+\.\s*(?:采购人|招标人)\s*信息\s*$", seg.strip()):
                     buyer_idx = i  # 占位, 后面在 buyer_idx+1+ 扫描
+                # 兼容格式 C: "1.招标人：xxx" / "1.采购人：xxx" (label 后直接是冒号和名称)
+                if buyer_idx < 0:
+                    m2 = re.search(r"^[\d]+\.\s*(?:采购人|招标人)\s*[:：]\s*(.{2,200}?)$", seg.strip())
+                    if m2:
+                        raw = m2.group(1).strip()
+                        # 切到 "地址" / "联系人" 等
+                        raw = re.split(
+                            r"(?:^|\s)(?:地\s*址|联系人|联系电话|联\s*系\s*方\s*式|联\s*系\s*电\s*话|电\s*话|邮\s*编|邮\s*箱|代理机构|监督单位|监督部门|采购代理机构|招标代理机构)(?:[：:]|$)",
+                            raw, maxsplit=1
+                        )[0].strip()
+                        # 截到下一个数字段标
+                        raw = re.split(r"\d+\.\s", raw)[0].strip()
+                        if raw and len(raw) >= 2:
+                            result["buyer"] = raw[:200]
+                            buyer_idx = i
                 if buyer_idx >= 0:
                     break  # 成功才退出
-        # 备选: 用"采购人 名称：xxx"或"采购人：xxx"
+        # 备选: 用"采购人 名称：xxx"或"采购人：xxx" / "招标人 名称：xxx"或"招标人：xxx"
         if "buyer" not in result:
             for i, seg in enumerate(segments):
-                if re.search(r"采购人\s*名\s*称[：:]", seg):
-                    m = re.search(r"采购人\s*名\s*称[：:]\s*(.{2,200}?)(?:\s{2,}|$)", seg)
+                if re.search(r"(?:采购人|招标人)\s*名\s*称[：:]", seg):
+                    m = re.search(r"(?:采购人|招标人)\s*名\s*称[：:]\s*(.{2,200}?)(?:\s{2,}|$)", seg)
                     if m:
                         result["buyer"] = m.group(1).strip()[:200]
                         buyer_idx = i
@@ -379,10 +445,14 @@ class JiangxiSpider(BaseSpider):
                     v = m.group(1).strip()
                     if v: result["buyer_address"] = v[:200]
             if "buyer_contact" not in result:
-                m = re.match(r"^联\s*系\s*方\s*式[：:]\s*(.+?)(?:\s{2,}|$)", seg)
-                if m:
-                    v = m.group(1).strip()
-                    if v: result["buyer_contact"] = v[:200]
+                # 兼容多种联系方式字段: 联系方式 / 联系电话 / 电话 / 项目联系人
+                for kw_pat in [r"^联\s*系\s*方\s*式[：:]", r"^联\s*系\s*电\s*话[：:]",
+                               r"^联\s*系\s*人[：:]", r"^项\s*目\s*联\s*系\s*人[：:]"]:
+                    m = re.match(kw_pat + r"\s*(.+?)(?:\s{2,}|$)", seg)
+                    if m:
+                        v = m.group(1).strip()
+                        if v: result["buyer_contact"] = v[:200]
+                        break
         # 兜底: 在 buyer 段本身找
         if (buyer_idx >= 0 and ("buyer_address" not in result or "buyer_contact" not in result)):
             seg = segments[buyer_idx]
@@ -406,7 +476,10 @@ class JiangxiSpider(BaseSpider):
             is_label_seg = (
                 "采购代理机构信息" in seg or "招标代理机构信息" in seg or
                 re.match(r"^[\d]+\.\s*(?:采购|招标)代理机构\s*信息", seg.strip()) or
-                re.match(r"^(?:采购|招标)代理机构\s*名\s*称[：:]", seg.strip())
+                re.match(r"^(?:采购|招标)代理机构\s*名\s*称[：:]", seg.strip()) or
+                # 格式 C: "3.招标代理机构：xxx" / "2.监督单位：xxx" 等
+                re.match(r"^[\d]+\.\s*(?:采购|招标)代理机构\s*[:：]", seg.strip()) or
+                re.match(r"^[\d]+\.\s*监督单位\s*[:：]", seg.strip())
             )
             if is_label_seg:
                 m = re.search(r"(?:采购|招标)代理机构(?:\s*信息)?\s*名\s*称[：:]\s*(.{2,200}?)$", seg)
@@ -424,6 +497,19 @@ class JiangxiSpider(BaseSpider):
                 # 兼容新格式: "2.采购代理机构信息" 后是 "名称：xxx"
                 if agent_idx < 0 and re.match(r"^[\d]+\.\s*(?:采购|招标)代理机构\s*信息\s*$", seg.strip()):
                     agent_idx = i  # 占位
+                # 兼容格式 C: "3.招标代理机构：xxx" / "2.采购代理机构：xxx"
+                if agent_idx < 0:
+                    m2 = re.search(r"^[\d]+\.\s*(?:采购|招标)代理机构\s*[:：]\s*(.{2,200}?)$", seg.strip())
+                    if m2:
+                        raw = m2.group(1).strip()
+                        raw = re.split(
+                            r"(?:^|\s)(?:地\s*址|联系人|联系电话|联\s*系\s*方\s*式|联\s*系\s*电\s*话|电\s*话|邮\s*编|邮\s*箱|监督单位|监督部门)(?:[：:]|$)",
+                            raw, maxsplit=1
+                        )[0].strip()
+                        raw = re.split(r"\d+\.\s", raw)[0].strip()
+                        if raw and len(raw) >= 2:
+                            result["agent"] = raw[:200]
+                            agent_idx = i
                 if agent_idx >= 0:
                     break  # 成功才退出
 
@@ -433,13 +519,19 @@ class JiangxiSpider(BaseSpider):
             contact_parts = []
             for j in range(agent_idx + 1, min(agent_idx + 12, len(segments))):
                 seg = segments[j]
-                # 遇到 "采购人" / "项目监管" / 数字段标 停止
+                # 遇到 "采购人/招标人" / "项目监管/监督单位" / 数字段标 停止
                 if j > agent_idx and ("采购人" in seg and "信息" in seg and re.match(r"^[\d]+\.", seg.strip())):
+                    break
+                if j > agent_idx and ("招标人" in seg and "信息" in seg and re.match(r"^[\d]+\.", seg.strip())):
                     break
                 if "项目监管" in seg:
                     break
-                # 下一节 "1.采购人" 停止
+                if "监督单位" in seg:
+                    break
+                # 下一节 "1.采购人" / "1.招标人" 停止
                 if re.match(r"^[\d]+\.\s*采购人", seg.strip()) and j > agent_idx:
+                    break
+                if re.match(r"^[\d]+\.\s*招标人", seg.strip()) and j > agent_idx:
                     break
                 # 名称 (新格式, label 段后是 "名称：xxx")
                 if "agent" not in result:
@@ -453,14 +545,22 @@ class JiangxiSpider(BaseSpider):
                     if m:
                         v = m.group(1).strip()
                         if v: result["agent_address"] = v[:200]
-                # 联系方式段: 项目联系人 / 电话 / 电子函件 / 邮箱
+                # 联系方式段: 项目联系人 / 电话 / 电子函件 / 邮箱 / 联系电话 / 联系人
                 m = re.match(r"^项\s*目\s*联\s*系\s*人[：:]\s*(.+?)(?:\s{2,}|$)", seg)
                 if m:
                     contact_parts.append(f"项目联系人:{m.group(1).strip()}")
                     continue
+                m = re.match(r"^联\s*系\s*人[：:]\s*(.+?)(?:\s{2,}|$)", seg)
+                if m:
+                    contact_parts.append(f"联系人:{m.group(1).strip()}")
+                    continue
                 m = re.match(r"^电\s*话[：:]\s*(.+?)(?:\s{2,}|$)", seg)
                 if m:
                     contact_parts.append(f"电话:{m.group(1).strip()}")
+                    continue
+                m = re.match(r"^联\s*系\s*电\s*话[：:]\s*(.+?)(?:\s{2,}|$)", seg)
+                if m:
+                    contact_parts.append(f"联系电话:{m.group(1).strip()}")
                     continue
                 m = re.match(r"^(?:电\s*子\s*函\s*件|电\s*子\s*邮\s*箱|邮\s*箱)[：:]\s*(.+?)(?:\s{2,}|$)", seg)
                 if m:
@@ -470,6 +570,8 @@ class JiangxiSpider(BaseSpider):
                 if m:
                     contact_parts.append(f"联系方式:{m.group(1).strip()}")
                     continue
+                # 地址/电话 跨段延续: 当某段只含"2"或"号楼"等地址延续内容, 拼接到上一个地址/电话段
+                # 简化: 跳过单数字段/单字地址段(避免误合并)
             if contact_parts:
                 result["agent_contact"] = " ".join(contact_parts)[:300]
             # 兜底: 在 agent 段本身找
@@ -491,9 +593,13 @@ class JiangxiSpider(BaseSpider):
         # 项目联系人
         m = re.search(r"项目联系人[：:]\s*(.{2,30}?)(?:\s{2,}|电话|地址|$)", plain)
         if m: result["project_contact"] = m.group(1).strip()[:100]
-        # 电话
-        m = re.search(r"(?<![A-Za-z\d])电\s*话[：:]\s*([0-9\-\s]{7,30})", plain)
-        if m: result["phone"] = m.group(1).strip()[:100]
+        # 电话 - 严格匹配: 数字+横线+空格, 7-13 位 (国内固话/手机长度)
+        m = re.search(r"(?<![A-Za-z\d])电\s*话[：:]\s*([0-9\-\s]{7,30}?)(?=\s{2,}|\n|\d{1,2}\.\s|$|[^\d\-\s])", plain)
+        if m:
+            phone = m.group(1).strip()
+            # 二次清洗: 去除末尾混入的短数字
+            phone = re.sub(r"\s+\d{1,3}$", "", phone).strip()
+            if phone: result["phone"] = phone[:100]
         # 截止时间 - 支持多种格式
         m = re.search(r"(?:响应文件(?:提交)?截止时间|提交响应文件截止时间|投标截止时间)[：:]\s*([0-9\-:\s年月日时分点]{8,40})", plain)
         if not m:
@@ -508,28 +614,55 @@ class JiangxiSpider(BaseSpider):
         if m: result["deadline"] = m.group(1).strip()[:50]
 
         # 开标/磋商时间 - 支持 "开标时间 X"（无冒号）和 "开标时间：X" 两种格式
-        m = re.search(r"(?:开标时间|磋商时间|开启时间|谈判时间)[：:\s]+([0-9\-:\s年月日时分点]{4,40})", plain)
+        # 关键修复: 时间字符类不包含 0-9 之外的字符, 并显式截断
+        m = re.search(
+            r"(?:开标时间|磋商时间|开启时间|谈判时间)[：:\s]+([12]\d{3}[\s\-年/.]\d{1,2}[\s月/.]\d{1,2}\s*日?\s*\d{1,2}\s*[：:点时]\s*\d{1,2}\s*分?)",
+            plain,
+        )
         if not m:
             # 新格式: 截止时间和开标时间共用同一日期
-            m = re.search(r"提交投标文件截止时间[、，]开标时间和地点\s*([0-9\-:\s年月日时分点]{8,40})", plain)
+            m = re.search(r"提交投标文件截止时间[、，]开标时间和地点\s*([12]\d{3}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*\d{1,2}\s*点\s*\d{1,2}\s*分?)", plain)
         if not m:
             # 通用: "四、提交响应文件截止时间、磋商时间和地点" 后面日期
             m = re.search(r"[四五六七八九十]、[、\s]*提交(?:\s*响应\s*文件)?\s*截止时间[、，\s\S]{0,30}?([12]\d{3}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*\d{1,2}\s*点\s*\d{1,2}\s*分?)", plain)
         if m and "open_bid_time" not in result: result["open_bid_time"] = m.group(1).strip()[:50]
-        # 招标方式 (zhaobiaofangshi: C 公开招标, etc.)
-        zbfsmap = {"A": "公开招标", "B": "邀请招标", "C": "竞争性磋商", "D": "竞争性谈判",
-                   "E": "询价", "F": "单一来源", "G": "其他"}
+        # 招标方式: 内容兜底提取 (在 "1.招标方式：xxx" / "招标方式：xxx" 段落里)
+        # 当 API list 返回的 zhaobiaofangshi 不在 A-G 时, 用正文兜底
+        if "bidding_method" not in result:
+            m = re.search(r"招\s*标\s*方\s*式[：:]\s*(\S{1,30}?)(?:\s{2,}|\n|$)", plain)
+            if m:
+                bm = self._map_bidding_method(m.group(1).strip())
+                if bm and bm != "其他":
+                    result["bidding_method"] = bm
         # 中标金额 (在 中标信息段内)
-        # 支持: 中标金额 / 中标（成交）金额 / 成交金额 / 成交（中标）金额
+        # 支持: 中标金额 / 中标（成交）金额 / 成交金额 / 成交（中标）金额 / 中标价
+        # 多行格式: "中标（成交）金额（元）\n\（%）：506000.00" (含跨行单位/百分号等)
         m = re.search(
-            r"(?:中\s*标|成\s*交)[^：:]{0,15}?金\s*额\s*[：:]\s*([0-9.,元万\s]{1,30})",
+            r"(?:中\s*标|成\s*交)[\s\S]{0,40}?金\s*额[\s\S]{0,30}?[：:]\s*([0-9.,]+(?:\.[0-9]+)?)",
             plain,
         )
+        if not m:
+            # 中标价
+            m = re.search(r"中\s*标\s*价[：:]\s*([0-9.,]+(?:\.[0-9]+)?)", plain)
+        if not m:
+            # 成交金额（无前缀中标）— 排除百分号
+            m = re.search(r"成\s*交\s*金\s*额[（(][^）)]*[）)][：:]\s*([0-9.,]+(?:\.[0-9]+)?)\s*([%元万千百十]?)", plain)
         if m:
             amt = m.group(1).strip()
-            # 截断到下一个段标处
-            amt = re.split(r"九、|一、|二、|三、|四、|五、|六、|七、|八、|\d+\.\s", amt, maxsplit=1)[0].strip()
-            if amt: result["win_amount"] = amt[:200]
+            # 排除百分号 (折扣率) - 只检查值后面紧跟的字符是否为 %, 不检查整个周围文本
+            # 字段名可能含 "（%）" 但值未必是百分号
+            tail_char_idx = m.end(1)
+            tail_chars = plain[tail_char_idx:tail_char_idx+5] if tail_char_idx < len(plain) else ""
+            is_percent = tail_chars.lstrip().startswith("%")
+            if is_percent:
+                amt = ""
+            else:
+                amt = re.split(r"九、|一、|二、|三、|四、|五、|六、|七、|八、|\d+\.\s|\n", amt, maxsplit=1)[0].strip()
+                if amt and not amt.endswith("%"):
+                    # 自动添加单位 (元) 如果没有
+                    if not re.search(r"[元万](\s*人民币)?$", amt):
+                        amt = amt + "元"
+                    result["win_amount"] = amt[:200]
         # 中标/成交 供应商/单位名称
         m = re.search(
             r"(?:中标|成交)(?:（成交）|（中标）|（成交）|供\s*应\s*商|（候选人）|（人）)?\s*信息[\s\S]{0,40}?供\s*应\s*商\s*名\s*称[：:]\s*([^\n]{1,100})",
@@ -552,17 +685,24 @@ class JiangxiSpider(BaseSpider):
                         name = name.split(stop)[0].strip()
                 result["winner"] = name[:300]
             else:
-                # 备选: 中标人/中标单位
+                # 备选: 中标人/中标单位/成交人
                 m = re.search(
                     r"(?:中标人|中标单位|成交人|成交单位|中标供应商)\s*名称[：:]\s*([^\n]{1,100})",
                     plain,
                 )
+                if not m:
+                    # 备选: 预中标单位 (中标候选人公示) / 拟中标人
+                    m = re.search(
+                        r"(?:预\s*中\s*标\s*单\s*位|拟\s*中\s*标\s*人|第\s*一\s*中\s*标\s*候\s*选\s*人)\s*[：:]\s*([^\n]{1,100})",
+                        plain,
+                    )
                 if m:
                     name = m.group(1).strip()
-                    for stop in ("地址", "联系方式", "联系人"):
+                    for stop in ("地址", "联系方式", "联系人", "投标报价", "中标价", "项目编号", "工期"):
                         if stop in name:
                             name = name.split(stop)[0].strip()
-                    result["winner"] = name[:300]
+                    if name and name not in ("/", "-", "无"):
+                        result["winner"] = name[:300]
 
         # 中标人联系方式 (供应商联系电话 / 中标单位联系方式)
         m = re.search(
@@ -705,11 +845,25 @@ class JiangxiSpider(BaseSpider):
         return result
 
     def _map_bidding_method(self, zhaobiaofangshi):
+        """招标方式映射: 支持 A-F 字母码 / 中文文本两种输入
+
+        优先级:
+        1. 字母码 → 中文 (公开招标/邀请招标/...)
+        2. 已是中文 → 校验是否在白名单, 是则原样返回
+        3. 其他 → "其他"
+        """
         if not zhaobiaofangshi:
             return None
         m = {"A": "公开招标", "B": "邀请招标", "C": "竞争性磋商", "D": "竞争性谈判",
-             "E": "询价", "F": "单一来源"}
-        return m.get(zhaobiaofangshi, "其他")
+             "E": "询价", "F": "单一来源", "G": "其他"}
+        val = str(zhaobiaofangshi).strip()
+        if val in m:
+            return m[val]
+        # 已是中文: 校验白名单
+        valid_zh = {"公开招标", "邀请招标", "竞争性磋商", "竞争性谈判", "询价", "单一来源", "其他"}
+        if val in valid_zh:
+            return val
+        return "其他"
 
     # ----------------------------- 运行入口 -----------------------------
     def run(self, max_pages=1, sub_codes=None, start_date="2026-01-01",
@@ -791,7 +945,8 @@ class JiangxiSpider(BaseSpider):
             "title": title,
             "url": item.get("url") or "",
             "source": self.SOURCE,
-            "bid_type": cfg["bid_type"],
+            "bid_type": cfg["name"],  # 公告类型 (如 交易公告/成交公示)
+            "category": cfg.get("category", "工程类"),  # 采购分类
             "notice_nature": cfg["notice_nature"],
             "content": content_html,
             "province": "江西省",
@@ -802,8 +957,6 @@ class JiangxiSpider(BaseSpider):
         }
         # 提取结构化字段
         record.update(self._extract_fields(content_html))
-        # bid_type 重分类
-        record["bid_type"] = self._classify_bid_type(plain_for_extract) or cfg["bid_type"]
         return record
 
     @staticmethod

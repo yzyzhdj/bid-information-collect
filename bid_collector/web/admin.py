@@ -1,3 +1,4 @@
+import time
 from datetime import datetime, timedelta
 from flask import Blueprint, request, jsonify, g
 from bid_collector.db.mysql_helper import db_manager
@@ -25,33 +26,57 @@ _ensure_default_admin()
 
 @admin_bp.route("/login", methods=["POST"])
 def admin_login():
+    _t_start = time.perf_counter()
+    username = ""
     try:
         data = request.get_json(silent=True) or {}
         username = data.get("username", "").strip()
         password = data.get("password", "").strip()
+        pwd_len = len(password)
+
+        logger.info(f"[admin_login] 入参 ip={request.remote_addr} username='{username}' password_len={pwd_len}")
 
         if not username or not password:
+            logger.warning(f"[admin_login] 失败原因=参数为空 username='{username}' password_len={pwd_len}")
             return jsonify({"code": 400, "message": "用户名和密码不能为空"}), 400
 
+        _t_db = time.perf_counter()
         row = db_manager.query_one(
             "SELECT id, username, password_hash, display_name, is_active FROM admin_users WHERE username = %s",
             (username,),
         )
+        _t_db_ms = (time.perf_counter() - _t_db) * 1000
 
         if not row:
+            logger.warning(f"[admin_login] 失败原因=用户不存在 username='{username}' db耗时={_t_db_ms:.1f}ms")
             return jsonify({"code": 401, "message": "用户名或密码错误"}), 401
 
         if not row["is_active"]:
+            logger.warning(f"[admin_login] 失败原因=账号已禁用 username='{username}' user_id={row['id']} db耗时={_t_db_ms:.1f}ms")
             return jsonify({"code": 403, "message": "账号已被禁用"}), 403
 
         if row["password_hash"] != hash_password(password):
+            logger.warning(f"[admin_login] 失败原因=密码错误 username='{username}' user_id={row['id']} db耗时={_t_db_ms:.1f}ms")
             return jsonify({"code": 401, "message": "用户名或密码错误"}), 401
 
+        _t_session = time.perf_counter()
         token = create_admin_session(username)
+        _t_session_ms = (time.perf_counter() - _t_session) * 1000
+
+        if not token:
+            logger.error(f"[admin_login] 失败原因=创建会话失败 username='{username}' user_id={row['id']} session耗时={_t_session_ms:.1f}ms")
+            return jsonify({"code": 500, "message": "创建会话失败，请重试"}), 500
 
         db_manager.execute(
             "UPDATE admin_users SET last_login_at = NOW(), last_login_ip = %s WHERE id = %s",
             (request.remote_addr, row["id"]),
+        )
+
+        _t_total_ms = (time.perf_counter() - _t_start) * 1000
+        logger.info(
+            f"[admin_login] 成功 username='{username}' user_id={row['id']} "
+            f"display_name='{row['display_name']}' token_prefix={token[:8]}... "
+            f"耗时: db={_t_db_ms:.1f}ms session={_t_session_ms:.1f}ms total={_t_total_ms:.1f}ms"
         )
 
         return jsonify({
@@ -64,7 +89,10 @@ def admin_login():
             },
         })
     except Exception as e:
-        logger.error(f"admin_login错误: {e}")
+        _t_total_ms = (time.perf_counter() - _t_start) * 1000
+        logger.error(f"[admin_login] 异常 username='{username}' type={type(e).__name__} msg={e} 耗时={_t_total_ms:.1f}ms")
+        import traceback
+        logger.error(traceback.format_exc())
         return jsonify({"code": 1, "message": str(e)}), 500
 
 
@@ -130,8 +158,8 @@ def create_api_key():
         key_prefix = raw_key[:8] + "..." + raw_key[-4:]
 
         insert_id = db_manager.execute(
-            "INSERT INTO api_keys (name, description, key_hash, key_prefix, rate_limit, expires_at) "
-            "VALUES (%s, %s, %s, %s, %s, %s)",
+            "INSERT INTO api_keys (name, description, key_hash, key_prefix, rate_limit, expires_at, is_active) "
+            "VALUES (%s, %s, %s, %s, %s, %s, 1)",
             (name, description, key_hash, key_prefix, rate_limit, expires_at),
         )
 
