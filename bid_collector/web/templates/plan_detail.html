@@ -21,6 +21,9 @@
         .detail-item .dv { font-size: 15px; color: #333; font-weight: 500; word-break: break-all; }
         .detail-item.full { grid-column: 1 / -1; }
         .section-title { font-size: 16px; font-weight: 600; margin: 28px 0 14px; padding-bottom: 10px; border-bottom: 2px solid #1a73e8; color: #1a73e8; }
+        .detail-section { margin-bottom: 24px; }
+        .detail-section .profile-box { font-size: 14px; line-height: 1.85; color: #333; padding: 14px 18px; background: linear-gradient(135deg, #f0f7ff 0%, #f8f9fa 100%); border-radius: 8px; border-left: 4px solid #1a73e8; margin-bottom: 16px; white-space: pre-wrap; word-break: break-word; }
+        .empty-tip { color: #999; font-style: italic; font-size: 13px; }
         .content-text { font-size: 15px; line-height: 1.9; color: #555; padding: 16px; background: #f8f9fa; border-radius: 8px; }
         .content-text table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 14px; background: #fff; table-layout: auto; }
         .content-text table colgroup col { min-width: 80px; }
@@ -102,6 +105,7 @@
                     { label: '计划发布时间', value: d.deadline },
                     { label: '省份', value: d.province ? d.province + (d.city ? ' ' + d.city : '') : '' },
                     { label: '监管部门', value: d.supervisor },
+                    { label: '行业分类', value: d.industry },
                 ];
 
                 for (const f of fields) {
@@ -111,6 +115,21 @@
                 }
 
                 html += '</div>';
+
+                // 采购单位概况 (DeepSeek 补全, 空时显示"暂无公开信息")
+                if (d.buyer) {
+                    const buyerContent = d.buyer_profile
+                        ? esc(d.buyer_profile).replace(/\n/g, '<br>')
+                        : '<span class="empty-tip">暂无公开信息</span>';
+                    html += `<div class="detail-section"><div class="section-title">🏢 采购单位概况</div><div class="section-body">${buyerContent}</div></div>`;
+                }
+                // 中标单位概况 (DeepSeek 补全, 空时显示"暂无公开信息")
+                if (d.winner) {
+                    const winnerContent = d.winner_profile
+                        ? esc(d.winner_profile).replace(/\n/g, '<br>')
+                        : '<span class="empty-tip">暂无公开信息</span>';
+                    html += `<div class="detail-section"><div class="section-title">🏆 中标单位概况</div><div class="section-body">${winnerContent}</div></div>`;
+                }
 
                 if (d.content) {
                     html += `<div class="section-title">项目概况</div>`;

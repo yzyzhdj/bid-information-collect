@@ -71,4 +71,18 @@ PROXY_ROTATE_STRATEGY = os.getenv("PROXY_ROTATE_STRATEGY", "per_request")  # per
 PROXY_TEST_URL = os.getenv("PROXY_TEST_URL", "https://www.baidu.com/")
 PROXY_TIMEOUT = int(os.getenv("PROXY_TIMEOUT", "10"))
 # 哪些采集器默认启用代理 (逗号分隔, 留空=全部)
-PROXY_SPIDERS = os.getenv("PROXY_SPIDERS", "ggzy,ccgp,ceb,lanzhou,jiangxi")
+PROXY_SPIDERS = os.getenv("PROXY_SPIDERS", "ggzy,ccgp,ceb,lanzhou,jiangxi,qhggzy")
+
+# ========== DeepSeek 配置 (用于补全采购单位/中标单位概况) ==========
+DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "sk-d12d85b1306649bb92777b87eb6f2343")
+DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
+DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
+DEEPSEEK_TIMEOUT = int(os.getenv("DEEPSEEK_TIMEOUT", "60"))
+DEEPSEEK_CACHE_DIR = os.getenv(
+    "DEEPSEEK_CACHE_DIR",
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "deepseek_cache")
+)
+# 是否启用 DeepSeek 补全
+DEEPSEEK_ENABLED = os.getenv("DEEPSEEK_ENABLED", "1") == "1"
+# 每次爬虫入库后是否触发异步补全
+DEEPSEEK_AUTO_ENRICH = os.getenv("DEEPSEEK_AUTO_ENRICH", "1") == "1"

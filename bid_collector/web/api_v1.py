@@ -1,9 +1,28 @@
 from flask import Blueprint, request, jsonify, g
 from bid_collector.db.mysql_helper import db_manager
+from bid_collector.db.enums import (
+    BID_TYPE_SET, NOTICE_NATURE_SET, CATEGORY_SET, INDUSTRY_SET,
+    is_valid_bid_type, is_valid_notice_nature, is_valid_category, is_valid_industry,
+    BID_TYPE_VALUES, NOTICE_NATURE_VALUES, CATEGORY_VALUES, INDUSTRY_VALUES,
+)
 from bid_collector.web.auth import authenticate_api_key
 from loguru import logger
 
 api_v1 = Blueprint("api_v1", __name__, url_prefix="/api/v1")
+
+
+def _validate_enum_param(value, allowed_set, allowed_list, field_name):
+    """校验枚举参数, 非法返回 400 响应, 合法返回 None."""
+    if not value:
+        return None
+    if value in allowed_set:
+        return None
+    # 非法值 - 返回错误
+    sample = ", ".join(allowed_list[:5]) + (", ..." if len(allowed_list) > 5 else "")
+    return jsonify({
+        "code": 400,
+        "message": f"非法的 {field_name}: '{value}'. 允许值示例: {sample}"
+    }), 400
 
 
 def _serialize_row(row):
@@ -32,6 +51,8 @@ def list_bids():
         source = request.args.get("source", "").strip()
         bid_type = request.args.get("bid_type", "").strip()
         notice_nature = request.args.get("notice_nature", "").strip()
+        industry = request.args.get("industry", "").strip()
+        category = request.args.get("category", "").strip()
         bidding_method = request.args.get("bidding_method", "").strip()
         province = request.args.get("province", "").strip()
         city = request.args.get("city", "").strip()
@@ -52,6 +73,16 @@ def list_bids():
         if sort_order not in ("asc", "desc"):
             sort_order = "desc"
 
+        # 枚举参数白名单校验 (防止非法值传入, 保护数据库)
+        for err in (
+            _validate_enum_param(bid_type, BID_TYPE_SET, BID_TYPE_VALUES, "bid_type"),
+            _validate_enum_param(notice_nature, NOTICE_NATURE_SET, NOTICE_NATURE_VALUES, "notice_nature"),
+            _validate_enum_param(industry, INDUSTRY_SET, INDUSTRY_VALUES, "industry"),
+            _validate_enum_param(category, CATEGORY_SET, CATEGORY_VALUES, "category"),
+        ):
+            if err is not None:
+                return err
+
         conditions = []
         params = []
 
@@ -71,6 +102,14 @@ def list_bids():
         if notice_nature:
             conditions.append("b.notice_nature = %s")
             params.append(notice_nature)
+
+        if industry:
+            conditions.append("b.industry = %s")
+            params.append(industry)
+
+        if category:
+            conditions.append("b.category = %s")
+            params.append(category)
 
         if bidding_method:
             conditions.append("b.bidding_method = %s")
@@ -109,9 +148,10 @@ def list_bids():
             SELECT b.id, b.title, b.project_number, b.buyer, b.buyer_contact,
                    b.agent, b.agent_contact, b.deadline, b.budget,
                    b.publish_date, b.bidding_method, b.supervisor,
-                   b.notice_nature, b.bid_type, b.open_bid_time,
+                   b.notice_nature, b.bid_type, b.industry, b.category, b.open_bid_time,
                    b.province, b.city, b.winner, b.win_amount,
-                   b.created_at, b.updated_at
+                   b.created_at, b.updated_at,
+                   b.buyer_profile, b.winner_profile
             FROM bid_info b
             {where_clause}
             ORDER BY b.{sort_by} {sort_order}
@@ -228,8 +268,10 @@ def search_bids():
         data_sql = """
             SELECT b.id, b.title, b.project_number, b.buyer, b.buyer_contact,
                    b.agent, b.agent_contact, b.deadline, b.budget,
-                   b.publish_date, b.bidding_method, b.bid_type,
-                   b.province, b.city, b.winner, b.win_amount, b.created_at
+                   b.publish_date, b.bidding_method, b.bid_type, b.industry,
+                   b.notice_nature, b.category, b.supervisor,
+                   b.province, b.city, b.winner, b.win_amount, b.created_at,
+                   b.buyer_profile, b.winner_profile
             FROM bid_info b
             WHERE b.title LIKE %s OR b.buyer LIKE %s OR b.agent LIKE %s
                OR b.content LIKE %s OR b.province LIKE %s OR b.city LIKE %s
@@ -306,17 +348,52 @@ def get_stats():
 @authenticate_api_key
 def get_filters():
     try:
+        # 即便 filters 接口本身不消费这些字段, 也对 query 中的
+        # notice_nature / bid_type / industry 进行白名单校验, 防止非法值传入.
+        # (兜底防护: 调用方可能误把过滤参数拼到 /filters 上)
+        notice_nature_param = request.args.get("notice_nature", "").strip()
+        bid_type_param = request.args.get("bid_type", "").strip()
+        industry_param = request.args.get("industry", "").strip()
+        category_param = request.args.get("category", "").strip()
+        for err in (
+            _validate_enum_param(
+                notice_nature_param, NOTICE_NATURE_SET, NOTICE_NATURE_VALUES, "notice_nature"
+            ),
+            _validate_enum_param(
+                bid_type_param, BID_TYPE_SET, BID_TYPE_VALUES, "bid_type"
+            ),
+            _validate_enum_param(
+                industry_param, INDUSTRY_SET, INDUSTRY_VALUES, "industry"
+            ),
+            _validate_enum_param(
+                category_param, CATEGORY_SET, CATEGORY_VALUES, "category"
+            ),
+        ):
+            if err is not None:
+                return err
+
         sources = db_manager.query_all(
             "SELECT DISTINCT source FROM bid_info WHERE source IS NOT NULL ORDER BY source"
         )
         notice_natures = db_manager.query_all(
-            "SELECT DISTINCT notice_nature FROM bid_info WHERE notice_nature IS NOT NULL AND notice_nature != '' ORDER BY notice_nature"
+            "SELECT DISTINCT notice_nature FROM bid_info "
+            "WHERE notice_nature IN ('正常公告', '变更公告', '澄清公告', '更正公告') "
+            "ORDER BY notice_nature"
         )
         methods = db_manager.query_all(
             "SELECT DISTINCT bidding_method FROM bid_info WHERE bidding_method IS NOT NULL AND bidding_method != '' ORDER BY bidding_method"
         )
         provinces = db_manager.query_all(
             "SELECT DISTINCT province FROM bid_info WHERE province IS NOT NULL AND province != '' ORDER BY province"
+        )
+        bid_types = db_manager.query_all(
+            "SELECT DISTINCT bid_type FROM bid_info WHERE bid_type IS NOT NULL AND bid_type != '' ORDER BY bid_type"
+        )
+        categories = db_manager.query_all(
+            "SELECT DISTINCT category FROM bid_info WHERE category IS NOT NULL AND category != '' ORDER BY category"
+        )
+        industries = db_manager.query_all(
+            "SELECT DISTINCT industry FROM bid_info WHERE industry IS NOT NULL AND industry != '' ORDER BY industry"
         )
 
         response = jsonify({
@@ -327,6 +404,9 @@ def get_filters():
                 "notice_natures": [r["notice_nature"] for r in notice_natures],
                 "bidding_methods": [r["bidding_method"] for r in methods],
                 "provinces": [r["province"] for r in provinces],
+                "bid_types": [r["bid_type"] for r in bid_types],
+                "categories": [r["category"] for r in categories],
+                "industries": [r["industry"] for r in industries],
             },
         })
         for k, v in _rate_headers().items():

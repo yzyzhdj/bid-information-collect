@@ -10,6 +10,306 @@ from bid_collector.config import HEADERS, REQUEST_DELAY, REQUEST_TIMEOUT, MAX_RE
 from bid_collector.db.mysql_helper import db_manager
 
 
+def _decode_html_entities(text):
+    """将 HTML 实体还原成对应字符 (例如 &nbsp; → U+00A0, &amp; → &).
+
+    关键场景:
+    1. 标准: &nbsp; &amp; &quot; &lt; &gt; &#39; → 对应字符
+    2. 双层转义: &amp;nbsp; &amp;amp; → 单层后再次 unescape
+    3. 实际不存在的实体: &amp;xxx; → 保留 (不当成实体解)
+
+    实现: 循环 unescape 直到字符串不再变化, 然后再 replace 兜底,
+    避免依赖 html.unescape 对所有边界情况都正确.
+    """
+    if not text:
+        return text
+    try:
+        from html import unescape
+        # 1. 循环 unescape, 处理双层转义 (&amp;nbsp; → &nbsp; → U+00A0)
+        prev = None
+        cur = text
+        for _ in range(5):  # 最多 5 次, 防止极端边界
+            if cur == prev:
+                break
+            prev = cur
+            cur = unescape(cur)
+        # 2. 兜底: 直接 replace 常见实体的字面量
+        cur = cur.replace("&nbsp;", " ")   # 不间断空格
+        cur = cur.replace("&amp;", "&")
+        cur = cur.replace("&quot;", '"')
+        cur = cur.replace("&#39;", "'")
+        cur = cur.replace("&#34;", '"')
+        cur = cur.replace("&lt;", "<")
+        cur = cur.replace("&gt;", ">")
+        return cur
+    except Exception:
+        return text
+
+
+def _strip_junk_meta(text):
+    """清理元信息片段 + 空方括号.
+
+    关键场景:
+    1. 【&nbsp;信息时间：2026/06/18 22:00:50&nbsp; 阅读次数：<span></span>】 → 整体删除
+    2. 【<a>我要打印</a>】 → 删除
+    3. 空方括号 【】 / 【 】 / [] / [ ] / () / （） → 删除
+    4. 孤立链接占位 <a style="...">XX</a> → 视上下文
+    """
+    if not text:
+        return text
+    import re
+    # 1. 元信息片段: "【...(信息时间|阅读次数)...】" 整段删除
+    text = re.sub(
+        r"【\s*(?:[^】]*?(?:信息时间|阅读次数|发布时间|添加时间)[^】]*?)】",
+        "",
+        text,
+        flags=re.DOTALL,
+    )
+    # 2. 整段: "【...<a>我要打印</a>...】" / "【...<a>关闭</a>...】" 删除
+    text = re.sub(
+        r"【\s*[^】]*?<a\b[^>]*>(?:[^<]|<(?!/a>))*?</a>\s*[^】]*?】",
+        "",
+        text,
+        flags=re.DOTALL,
+    )
+    # 3. 空方括号 (含可选空白)
+    text = re.sub(r"【\s*】", "", text)
+    text = re.sub(r"\[\s*\]", "", text)
+    text = re.sub(r"（\s*）", "", text)
+    text = re.sub(r"<\s*>\s*<\s*/\s*>\s*", "", text)  # 空 span
+    return text
+
+
+def _extract_project_number_from_title(title):
+    """从标题中提取项目编号.
+
+    典型场景:
+    - "xxx项目（项目编号：JXCXR2026-JC-012（03包））竞争性磋商采购结果公示"
+    - "xxx采购项目(项目编号:SRZFCG-2026-072#)公开招标"
+    - "xxx招标（项目编号：E6301000076062549001003）"
+    - "[九江市本级]xxx（项目编号：JXCXR2026-JC-012）"
+
+    规则:
+    1. 优先匹配 "项目编号:xxx" 后面到 第一个右括号 ) 之前的内容
+    2. 兼容中英文冒号
+    3. 自动去掉收尾的 "（03包）" 这种分包子项
+    """
+    if not title:
+        return None
+    import re
+    # 字符类: 项目编号只允许字母/数字/横线/下划线/井号/斜线
+    # 预查: 遇到任何左括号 (英/中) / 空白 / 结束 都停 (防止吃进 "（03包）" 这种包号)
+    # 这样取值只到 JXCXR2026-JC-012, 不会把包号带进来
+    patterns = [
+        # 优先: "项目编号:xxx"
+        r"项目编号[：:]\s*([A-Za-z0-9][A-Za-z0-9\-_#/]{3,60}?)(?=\s|[(（)）]|$)",
+        # 兼容: "采购编号:xxx" / "招标编号:xxx"
+        r"(?:采购编号|招标编号|标段编号)[：:]\s*([A-Za-z0-9][A-Za-z0-9\-_#/]{3,60}?)(?=\s|[(（)）]|$)",
+        # 兜底: "编号:xxx"
+        r"编号[：:]\s*([A-Za-z0-9][A-Za-z0-9\-_#/]{3,60}?)(?=\s|[(（)）]|$)",
+    ]
+    for pat in patterns:
+        m = re.search(pat, title)
+        if m:
+            val = m.group(1).strip().rstrip(",，;；:：.。 ")
+            if val and re.search(r"\d", val) and 3 <= len(val) <= 80:
+                return val
+    return None
+
+
+# ============================================================
+# 行业分类 (industry) - 关键词自动分类
+# ============================================================
+# 24 个行业的关键词映射 (按优先级排序, 先匹配先生效)
+# 关键: 关键词必须精准, 避免"农业"匹配"农业银行"等假阳性
+_INDUSTRY_RULES = [
+    # === 1. 医疗卫生 - 优先 (医院/卫生/医疗等) ===
+    # 注意: 已移除 "120" 关键词, 因为太短容易误匹配 (URL/编号/宽度), 且实际医疗急救几乎不会出现在标题中
+    # 注意: "检验" 也过于泛化 (检验检测机构 ≠ 医疗), 已移除
+    ("医疗卫生",   ["医院", "卫生院", "卫生所", "卫生服务", "诊所", "医疗", "医药", "药品", "药械", "制药", "血站", "疾控中心", "防疫站", "护理", "病床", "病房", "门诊", "体检", "影像科", "X射线", "CT机", "核磁", "B超", "麻醉", "外科", "内科", "妇产", "儿科", "急救中心"]),
+
+    # === 2. 信息技术 - 软件/系统/IT 平台 ===
+    # 移除 "服务平台" (160+ 误匹配, 任何"就业/采购/管理"平台都中)
+    ("信息技术",   ["软件开发", "软件采购", "信息系统", "政务系统", "业务系统", "管理系统", "数据平台", "云平台", "云服务", "云计算", "数据中心", "服务器", "数据库", "网络建设", "智慧城市", "智慧政务", "数字化", "信息化", "APP开发", "小程序", "系统集成", "运维服务", "IT服务", "人工智能", "AI", "大数据", "区块链"]),
+
+    # === 3. 弱电安防 - 安防/监控/门禁/对讲/报警 ===
+    ("弱电安防",   ["视频监控", "监控系统", "监控摄像头", "门禁系统", "智能门禁", "电子围栏", "防盗报警", "周界防范", "对讲系统", "可视对讲", "巡更系统", "停车场系统", "停车管理系统", "安检设备", "安防设备", "安全防范", "综合布线", "弱电工程", "弱电系统", "智能安防"]),
+
+    # === 4. 通讯电子 - 通信/电子设备/芯片 ===
+    ("通讯电子",   ["通信设备", "通信工程", "5G建设", "5G基站", "4G基站", "通信基站", "光纤通信", "光纤光缆", "光缆线路", "电子设备", "电子产品", "电子元器件", "芯片", "集成电路", "电路板", "雷达设备", "卫星通信", "交换机", "路由器", "智能手机", "通信运营"]),
+
+    # === 5. 办公文教 - 学校/教学设备/办公用品 ===
+    ("办公文教",   ["学校", "教学", "校园", "学生", "教师", "教材", "课桌椅", "课桌", "黑板", "图书室", "阅览室", "图书采购", "文具", "办公用品", "办公家具", "办公设备", "会议系统", "复印机", "打印机", "电脑桌", "文件柜", "多媒体教室", "录播教室", "校园网", "实验室", "实训室", "学生宿舍", "学生公寓", "高校", "大学", "中学", "小学", "幼儿园", "教育局", "学徒培训", "科院", "研究院", "图书馆", "博物馆"]),
+
+    # === 6. 交通运输 - 车辆/道路/桥梁/船舶 ===
+    ("交通运输",   ["汽车采购", "汽车租赁", "客车", "公交车", "校车", "货车", "运输车辆", "运输服务", "物流服务", "客运服务", "货运", "码头", "港口", "航道", "船舶", "轮船", "轨道交通", "地铁", "轻轨", "车站", "高铁", "铁路工程", "信号系统", "车辆维修", "车辆保养", "交通设施", "公交站", "出租车", "网约车"]),
+
+    # === 7. 能源化工 - 电力/煤炭/石化/天然气 ===
+    ("能源化工",   ["变电站", "输电线路", "配电", "供电工程", "电力工程", "电网建设", "光伏发电", "光伏", "风电", "风力发电", "新能源", "充电桩", "充电站", "煤炭", "煤化工", "石油化工", "石化", "天然气", "燃气工程", "加油站", "储能", "输变电", "电力设备", "电池", "蓄电池"]),
+
+    # === 8. 水利水电 - 水电站/水利/水库 ===
+    # 移除 "渠道" (78 误匹配, "销售渠道"/"营销渠道" 等)
+    ("水利水电",   ["水电站", "水电工程", "水利工程", "水库", "水厂", "蓄水", "堤防", "河道治理", "水闸", "泵站", "灌溉", "水土保持", "引水工程", "调水工程", "水文站", "防汛物资", "防汛工程", "水利枢纽", "堤坝", "闸门", "排涝", "农田水利"]),
+
+    # === 9. 市政基建 - 道路/桥梁/管网/城市基础设施 ===
+    # 扩充: 农村公路/公路安防工程
+    ("市政基建",   ["市政道路", "道路工程", "道路建设", "道路施工", "桥梁工程", "桥梁建设", "隧道工程", "管网工程", "给排水", "供水工程", "排水工程", "燃气管道", "热力管道", "供暖工程", "路灯工程", "井盖", "路面", "沥青", "路基", "公路工程", "农村公路", "公路安全", "生命防护", "城市绿化", "园林绿化", "广场建设", "公园建设", "管道工程", "管网改造", "市政工程", "市政建设", "市政设施", "环卫设施", "公交站亭", "户外广告"]),
+
+    # === 10. 工程建筑 - 房屋建筑/土建 ===
+    ("工程建筑",   ["建筑工程", "房屋建筑", "建筑施工", "建筑安装", "土建工程", "土建施工", "砌筑", "混凝土", "钢筋工程", "脚手架", "主体施工", "装饰工程", "装修工程", "幕墙工程", "钢结构", "厂房建设", "仓库建设", "教学楼建设", "宿舍楼建设", "办公楼建设", "住宅楼", "地基", "桩基", "建筑装饰", "建筑材料采购", "建筑工程项目"]),
+
+    # === 11. 农林牧渔 - 农业/林业/畜牧/渔业 (避免匹配"农业银行") ===
+    # 扩充: 造林/种草/绿化种植/土地流转等
+    ("农林牧渔",   ["农场", "种植", "种植业", "养殖", "养殖业", "畜牧业", "牧草", "畜棚", "家禽", "家畜", "饲料", "兽药", "兽医", "林业", "森林防火", "苗圃", "苗木", "花卉种植", "园林", "渔业", "水库养鱼", "农药", "化肥采购", "种子采购", "农作物", "果蔬", "蔬菜大棚", "养殖塘", "猪场", "鸡场", "牛场", "粮食收购", "粮食储备", "棉麻", "造林", "种草", "草地", "草原", "退耕还林", "还林", "还草", "公益林", "经济林", "果林", "茶园", "茶园建设", "生猪", "肉牛", "奶牛", "羊养殖", "肉鸡", "蛋鸡", "水产养殖", "海洋牧场", "远洋渔业", "淡水养殖", "捕捞", "种苗", "育苗", "栽植", "管护", "林下经济", "高标准农田", "农田水利"]),
+
+    # === 12. 环保绿化 - 环保/环卫/污水处理/生态修复 ===
+    # 扩充: 排放权/排污权/生态保护/水土保持等
+    ("环保绿化",   ["污水处理", "污水治理", "垃圾处理", "垃圾焚烧", "垃圾清运", "环卫", "环卫车辆", "清扫车", "洒水车", "保洁服务", "废气治理", "脱硫", "脱硝", "除尘设备", "土壤修复", "污染治理", "环境监测", "环保设备", "环境工程", "绿化养护", "绿化种植", "绿化苗木", "园林养护", "除尘", "净化设备", "排放权", "排污权", "排污许可", "减排", "碳排放", "碳交易", "生态保护", "生态修复", "水土保持", "水土流失", "矿山修复", "采煤沉陷", "湿地保护", "湿地修复", "自然保护区", "水源保护", "水源地保护", "空气治理", "扬尘治理", "噪声治理", "固废处理", "危废处理", "医废处理", "餐厨垃圾", "污泥处理", "烟气治理", "挥发性有机物", "COD", "氨氮", "总磷", "环保管家", "环境监理", "环境咨询", "环境评估"]),
+
+    # === 13. 食品饮品 - 食品/食材/食堂 ===
+    ("食品饮品",   ["食品采购", "食材采购", "粮油采购", "米面采购", "蔬菜采购", "水果采购", "肉类采购", "水产采购", "乳制品", "饮料采购", "酒采购", "茶叶采购", "食堂承包", "食堂食材", "食堂餐饮", "厨房设备", "餐具", "消毒柜", "炊事设备", "食品加工"]),
+
+    # === 14. 通讯电子(优先) / 仪器仪表 ===
+    ("仪器仪表",   ["仪器", "仪表", "测量仪器", "检测仪器", "分析仪器", "实验仪器", "光学仪器", "电子仪器", "计量器具", "校准设备", "检定设备", "测试设备", "传感器", "示波器", "光谱仪", "色谱仪"]),
+
+    # === 15. 机械设备 - 电梯/起重/机床/工程机械 ===
+    # 扩充: 电梯/扶梯/电梯维保
+    ("机械设备",   ["电梯采购", "电梯安装", "电梯维保", "扶梯", "自动扶梯", "升降梯", "机床", "数控机床", "起重机", "塔吊", "叉车", "挖掘机", "装载机", "推土机", "压路机", "搅拌机", "卷扬机", "输送机", "风机", "水泵", "阀门采购", "锅炉", "压力容器", "起重设备", "设备维修", "设备保养", "工业机械", "机械设备", "机械加工", "电梯更新", "电梯改造", "电梯大修", "电梯更换", "电梯安全", "电梯检验"]),
+
+    # === 16. 材料配件 - 原材料/五金/电缆 ===
+    ("材料配件",   ["钢材采购", "水泥采购", "沙子采购", "石料采购", "木料采购", "砖块采购", "焊条", "管材采购", "电线电缆采购", "开关插座", "五金配件", "零部件", "原材料采购", "建材采购", "金属材料"]),
+
+    # === 17. 家居建材 - 家具/装饰/卫浴/灯具/陶瓷砖 ===
+    # 扩充: 陶瓷砖(地砖/墙砖)/防水卷材
+    ("家居建材",   ["家具采购", "床采购", "床垫采购", "沙发采购", "衣柜采购", "餐桌采购", "橱柜", "瓷砖采购", "地板采购", "门窗采购", "卫浴", "马桶", "浴室柜", "花洒", "灯具", "灯饰", "家居", "家居用品", "家居装饰", "陶瓷砖", "地砖", "墙砖", "瓷砖", "洁具", "卫浴采购", "防水卷材", "建筑陶瓷"]),
+
+    # === 18. 服装布料 - 服装/纺织/床上用品/PPE ===
+    # 扩充: 被装/被罩/床单/窗帘/地毯/制式服装/工作鞋/口罩/棉纱/劳保用品
+    ("服装布料",   ["服装采购", "制服采购", "工作服采购", "校服采购", "被服采购", "床品采购", "床上用品", "被装", "被褥", "被罩", "床单", "床罩", "枕套", "枕芯", "窗帘", "地毯", "毛毯", "毛巾被", "面料", "布料", "棉纺", "纺织", "印染", "缝制", "劳保服装", "防护服", "工服", "标志服", "制式服装", "制式被服", "皮鞋", "胶鞋", "雨靴", "防护靴", "工作鞋", "校鞋", "布鞋", "雨衣", "工作帽", "安全帽", "手套", "劳保手套", "口罩", "防护口罩", "棉纱", "棉布", "毛纺", "丝绸", "布艺", "床上用品采购", "窗帘采购", "地毯采购", "工作服", "防护服采购", "被服", "床品", "服装"]),
+
+    # === 19. 服务采购 - 通用服务/咨询/物业/保险 ===
+    # 移除 "招标代理" (212 误匹配, 每篇政府采购公告都有"招标代理")
+    # 移除 "代理服务" (138 误匹配, "代理服务机构" 通用)
+    ("服务采购",   ["保险服务", "保险采购", "咨询服务", "审计服务", "评估服务", "维护服务", "维修服务", "保养服务", "物业服务", "保洁服务", "保安服务", "餐饮服务", "运输服务", "印刷服务", "广告服务", "设计服务", "监理服务", "造价咨询", "工程咨询", "财务咨询", "法律咨询", "人力资源", "劳务派遣", "测量服务", "检测服务", "检测报告", "评估报告", "认证服务", "认证咨询", "培训服务", "培训课程", "考试服务", "保安", "物业管理", "物业", "维修保养", "年保", "运营服务", "运营管理", "运营维护", "劳务", "保安服务", "食堂服务", "餐饮管理", "物业服务", "物业服务采购", "物业服务项目"]),
+
+    # === 20. 制造生成 - 制造/生产/加工 ===
+    # 移除 "生产" (180 误匹配, "生产厂家"/"生产日期" 等)
+    # 移除 "加工厂" 等过于具体的词
+    ("制造生成",   ["制造", "加工", "生产设备采购", "生产线建设", "工厂建设", "厂房", "生产车间", "装配", "机加工", "制造设备", "生产线", "生产设备", "加工设备", "装配线", "加工中心", "制造工艺", "生产工艺", "加工工艺", "生产制造", "加工制造", "制造生产线"]),
+
+    # === 21. 日用百货 - 日用品/清洁用品/洗涤/餐具 ===
+    # 扩充: 牙膏/牙刷/香皂/洗发水/洗衣液/卫生纸/拖把/扫帚/菜刀/砧板/保温杯
+    # 注意: 单独 "陶瓷" 容易匹配 陶瓷砖(家居建材)/陶瓷洁具, 这里只保留 陶瓷餐具/陶瓷茶具 等明确生活用品
+    ("日用百货",   ["百货采购", "日用品采购", "洗漱用品", "纸品采购", "清洁用品采购", "洗涤用品", "纸巾采购", "毛巾采购", "垃圾桶采购", "塑料制品", "玻璃制品", "日化用品", "百货", "日用品", "纸巾", "毛巾", "垃圾桶", "牙膏", "牙刷", "香皂", "肥皂", "洗发水", "沐浴露", "洗衣液", "洗衣粉", "洗洁精", "拖把", "扫帚", "簸箕", "雨伞", "晾衣架", "脸盆", "水桶", "暖瓶", "保温杯", "水杯", "陶瓷餐具", "陶瓷茶具", "保鲜膜", "保鲜袋", "垃圾袋", "卫生纸", "湿巾", "抹布", "钢丝球", "碗", "勺子", "筷子", "菜刀", "砧板", "案板", "蒸锅", "超市", "便利店", "商场", "日化", "日杂", "劳保用品", "清洁工具", "洗护用品", "厨房用品", "生活用品", "杯具", "餐具采购", "日用百货", "百货商店", "商场采购", "日用杂品", "日杂用品", "通用百货", "小百货", "劳保日用"]),
+
+    # === 22. 债券发行 - 债券/金融/股权 ===
+    # 移除 "银行" (167 误匹配, "中国银行" 在每篇政府公告几乎都出现)
+    # 移除 "资金" (229 误匹配, "项目资金" 通用)
+    # 移除 "金融" (102 误匹配, "金融服务" 通用)
+    # 移除 "融资" (51 误匹配, "项目融资" 通用)
+    # 移除 "保险" (66 误匹配, 已在 服务采购 优先, 债券发行不应再兜底)
+    # 保留: 严格金融/证券/基金术语
+    ("债券发行",   ["债券发行", "债券承销", "票据发行", "证券", "证券发行", "股权", "股权融资", "股权交易", "信托", "信托计划", "国库", "国库券", "主权", "主权基金", "基金", "基金发行", "基金募集", "基金托管", "定向增发", "上市保荐", "资产证券化", "IPO", "增发", "配股"]),
+
+    # === 23. 政府部门 - 政府机关(放在最后兜底) ===
+    # 扩充: 土地出让/建设用地/挂牌出让 (政府土地拍卖)
+    ("政府部门",   ["政府", "机关", "消防", "公安", "警察", "交警", "税务", "财政局", "审计局", "民政局", "人社局", "卫健委", "教育局", "体育局", "文旅局", "应急管理局", "市场监督", "城管", "执法", "司法", "检察", "法院", "档案局", "档案馆", "纪念馆", "博物馆", "图书馆", "文化馆", "广播电视", "电视台", "广播电台", "党校", "街道办", "社区", "居委会", "村委会", "政务服务", "服务中心", "管理局", "国有建设用地", "土地出让", "土地交易", "土地拍卖", "土地挂牌", "建设用地", "地块", "出让公告", "挂牌出让", "招拍挂", "土地一级开发", "土地收储", "土地储备", "棚改", "旧改", "城改"]),
+]
+
+
+def _preprocess_classify_text(text):
+    """预处理用于分类的文本: 去除 URL / HTML 标签 / 数字编号等噪音.
+
+    目的: 减少误分类 (例如 URL 中的 "120" / "20211208" 触发 医疗卫生 的 "120" 关键词).
+    """
+    if not text:
+        return ""
+    import re
+    # 1. 去除 URL
+    text = re.sub(r"https?://[^\s\"'<>]+", " ", text)
+    # 2. 去除 HTML 标签
+    text = re.sub(r"<[^>]+>", " ", text)
+    # 3. 去除冗长数字 (项目编号/合同号/电话/坐标/宽度等)
+    #    保留 1-3 位的纯数字, 因为可能跟行业关键词相关 (如 5G, 4G)
+    text = re.sub(r"\b\d{4,}\b", " ", text)
+    # 4. 去除 px/em 等 HTML/CSS 单位
+    text = re.sub(r"\b\d+px\b", " ", text, flags=re.IGNORECASE)
+    # 5. 压缩空白
+    text = re.sub(r"\s+", " ", text).strip()
+    return text
+
+
+def classify_industry(title, content="", verbose=False, log_file=None):
+    """根据 title + content 关键词自动分类行业.
+
+    返回 enums.INDUSTRY_VALUES 中的一个值. 都不匹配返回 '其他'.
+
+    关键设计:
+    1. 优先匹配 title (更短更精确)
+    2. title 未命中再匹配 content (允许更宽松的关键词)
+    3. 按 _INDUSTRY_RULES 顺序匹配 (前面的优先, 解决"医院建筑工程" 模糊问题)
+    4. 多关键词 OR 关系, 任一匹配即生效
+    5. 预处理: 去除 URL / HTML 标签 / 数字编号等噪音, 减少误分类
+
+    Args:
+        title: 标题
+        content: 内容
+        verbose: 是否打印/记录匹配详情
+        log_file: verbose=True 时, 匹配详情追加写入该文件 (用于回填验证)
+
+    Returns:
+        str: 行业分类值
+
+    Examples:
+        >>> classify_industry("XX医院采购医疗设备", "")
+        '医疗卫生'
+        >>> classify_industry("龙岗区教育局2026-2027学年公办学校大宗食材采购", "")
+        '办公文教'  # 关键词 学校
+        >>> classify_industry("北京大学人民医院试剂采购", "")
+        '医疗卫生'  # 关键词 医院
+
+    日志格式 (verbose=True 时):
+        [HIT] <id> | <industry> | <keyword> | <title>
+    """
+    if not title and not content:
+        return "其他"
+    # 1. 预处理: 去除 URL/HTML/数字等噪音
+    clean_title = _preprocess_classify_text(title or "")
+    clean_content = _preprocess_classify_text(content or "")
+
+    hit = None  # (industry, keyword, source)
+    # 2. 优先 title 匹配 (title 更短更精确, 避免 content 中的"120"等误匹配)
+    if clean_title:
+        for industry, keywords in _INDUSTRY_RULES:
+            for kw in keywords:
+                if kw in clean_title:
+                    hit = (industry, kw, "title")
+                    break
+            if hit:
+                break
+
+    # 3. title 未命中, 再匹配 content
+    if not hit and clean_content:
+        for industry, keywords in _INDUSTRY_RULES:
+            for kw in keywords:
+                if kw in clean_content:
+                    hit = (industry, kw, "content")
+                    break
+            if hit:
+                break
+
+    if hit:
+        if verbose:
+            import logging
+            msg = f"[HIT] industry={hit[0]:8s} kw={hit[1]!r:18s} src={hit[2]:7s} title={(title or '')[:60]!r}"
+            print(msg)
+            if log_file:
+                with open(log_file, "a", encoding="utf-8") as f:
+                    f.write(msg + "\n")
+        return hit[0]
+    return "其他"
+
+
 def clean_content(soup_or_element):
     from bs4 import BeautifulSoup, Tag
     element = soup_or_element
@@ -28,6 +328,10 @@ def clean_content(soup_or_element):
 
     # 返回清理后的 HTML
     html = element.decode()
+    # 关键: 解码 HTML 实体 (如 &nbsp; → 空格, &amp;nbsp; → 空格), 防止前端展示为字面量
+    html = _decode_html_entities(html)
+    # 清理元信息片段 + 空方括号
+    html = _strip_junk_meta(html)
     # 移除多余空白
     html = re.sub(r"\n\s*\n", "\n", html)
     return html.strip()
@@ -82,7 +386,7 @@ BID_INFO_FIELDS = [
     "agent_contact", "deadline", "budget", "publish_date",
     "bidding_method", "supervisor", "notice_nature", "bid_type", "category",
     "open_bid_time", "province", "city", "project_number", "content", "transaction_result",
-    "correction_content", "open_bid_record", "url_hash", "parent_id",
+    "url_hash", "parent_id",
     "winner", "win_amount", "winner_contact", "industry", "buyer_type", "doc_get_time",
     "buyer_address", "agent_address", "max_price",
 ]
@@ -266,14 +570,85 @@ class BaseSpider(ABC):
         if "source" not in bid_data:
             bid_data["source"] = self.name
 
+        # 最后一道防线: 统一解码 content / sections 中的 HTML 实体
+        # (如 &nbsp; &amp; &quot; &#39; 等), 防止入库后前端展示为字面量
+        # 各爬虫 list 阶段可能直接取 API 字段, 不一定都走 clean_content
+        try:
+            if bid_data.get("content"):
+                bid_data["content"] = _decode_html_entities(bid_data["content"])
+                bid_data["content"] = _strip_junk_meta(bid_data["content"])
+            for sec in bid_data.get("sections") or []:
+                if sec.get("section_content"):
+                    sec["section_content"] = _decode_html_entities(sec["section_content"])
+                    sec["section_content"] = _strip_junk_meta(sec["section_content"])
+                if sec.get("section_name"):
+                    sec["section_name"] = _decode_html_entities(sec["section_name"])
+        except Exception as e:
+            logger.debug(f"[{self.name}] 解码 HTML 实体失败 (忽略): {e}")
+
         bid_result_data = bid_data.pop("bid_result", None)
 
         for field in BID_INFO_FIELDS:
             if field not in bid_data:
                 bid_data[field] = None
 
-        # 自动分类 (工程类/服务类/货物类/其他)
-        if not bid_data.get("category"):
+        # 标准化 bid_type (公告类型) / category (采购分类) / notice_nature (公告性质)
+        # 防止历史数据/不同 spider 不一致:
+        # - bid_type 限定为标准公告类型 (招标公告/中标候选人公示/...)
+        # - category 固定为 4 个值之一 (工程类/服务类/货物类/其他)
+        # - notice_nature 固定为 4 个值之一 (正常公告/变更公告/澄清公告/更正公告)
+        try:
+            from bid_collector.spiders.bid_type_helper import set_bid_type_category
+            set_bid_type_category(bid_data)
+        except Exception as e:
+            logger.debug(f"[{self.name}] 标准化 bid_type/category/notice_nature 失败: {e}")
+
+        # 兜底: 投标开始时间(开标时间) 通常 = 投标截止时间
+        # 业务规则: 如果正文未单独披露开标时间, 则开标时间 = 投标截止时间
+        # 对所有爬虫统一生效, 避免开标时间字段空白
+        try:
+            deadline_val = bid_data.get("deadline")
+            open_bid_val = bid_data.get("open_bid_time")
+            if deadline_val and not open_bid_val:
+                bid_data["open_bid_time"] = deadline_val
+                logger.debug(
+                    f"[{self.name}] 开标时间兜底=截止时间: {deadline_val!r} (项目: {title[:30]})"
+                )
+        except Exception as e:
+            logger.debug(f"[{self.name}] 开标时间兜底失败 (忽略): {e}")
+
+        # 兜底: 项目编号常常出现在标题中 (如 "xxx项目（项目编号：JXCXR2026-JC-012）竞争性磋商")
+        # 如果正文未提取到, 尝试从标题中正则匹配
+        # 覆盖所有爬虫, 防止字段空白
+        try:
+            if not bid_data.get("project_number"):
+                title_text = bid_data.get("title", "") or ""
+                pn = _extract_project_number_from_title(title_text)
+                if pn:
+                    bid_data["project_number"] = pn[:100]
+                    logger.debug(
+                        f"[{self.name}] 项目编号兜底=标题: {pn!r} (项目: {title[:30]})"
+                    )
+        except Exception as e:
+            logger.debug(f"[{self.name}] 项目编号兜底失败 (忽略): {e}")
+
+        # 兜底: 行业分类 (industry) 根据 title + content 关键词自动分类
+        # 适用于所有爬虫, 保证 industry 字段填充率
+        try:
+            if not bid_data.get("industry"):
+                title_text = bid_data.get("title", "") or ""
+                content_text = bid_data.get("content", "") or ""
+                ind = classify_industry(title_text, content_text)
+                if ind:
+                    bid_data["industry"] = ind
+                    logger.debug(
+                        f"[{self.name}] 行业分类兜底: {ind!r} (项目: {title[:30]})"
+                    )
+        except Exception as e:
+            logger.debug(f"[{self.name}] 行业分类兜底失败 (忽略): {e}")
+
+        # 自动分类 (工程类/服务类/货物类/其他) - 仅当 category 标准化后仍为"其他"时, 尝试用 AI 分类器细化
+        if not bid_data.get("category") or bid_data.get("category") == "其他":
             try:
                 from bid_collector.utils.classifier import classify_bid_category
                 bid_data["category"] = classify_bid_category(
@@ -319,6 +694,14 @@ class BaseSpider(ABC):
         if bid_result_data and bid_id:
             self._save_bid_result(bid_id, bid_data, bid_result_data)
 
+        # 异步触发 DeepSeek 补全采购单位/中标单位概况
+        if bid_id:
+            try:
+                from bid_collector.spiders.profile_enricher import enrich_bid_record
+                enrich_bid_record(bid_id, async_mode=True)
+            except Exception as e:
+                logger.debug(f"[{self.name}] 触发 DeepSeek 补全失败 (忽略): {e}")
+
         return True
 
     def _save_bid_result(self, parent_id, parent_data, bid_result_data):
@@ -329,6 +712,8 @@ class BaseSpider(ABC):
         if not result_content:
             return
 
+        # 解码 HTML 实体 (如 &nbsp;), 防止前端展示为字面量
+        result_content = _decode_html_entities(result_content)
         result_title = re.sub(r'<[^>]+>', '', result_title).strip()
 
         result_bid = {
@@ -351,8 +736,6 @@ class BaseSpider(ABC):
             "city": parent_data.get("city"),
             "content": result_content,
             "transaction_result": None,
-            "correction_content": None,
-            "open_bid_record": None,
             "url_hash": self.compute_url_hash(result_url + "#result"),
             "parent_id": parent_id,
         }

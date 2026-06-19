@@ -63,6 +63,8 @@
         .detail-item.full { grid-column: 1 / -1; }
         .section-title { font-size: 15px; font-weight: 600; margin: 20px 0 12px; padding-bottom: 8px; border-bottom: 2px solid #1a73e8; color: #1a73e8; }
         .section-card { background: #f8f9fa; border-radius: 8px; padding: 16px; margin-bottom: 12px; border-left: 3px solid #1a73e8; }
+        .profile-box { font-size: 14px; line-height: 1.85; color: #333; padding: 14px 18px; background: linear-gradient(135deg, #f0f7ff 0%, #f8f9fa 100%); border-radius: 8px; border-left: 4px solid #1a73e8; margin-bottom: 16px; white-space: pre-wrap; word-break: break-word; }
+        .empty-tip { color: #999; font-style: italic; font-size: 13px; }
         .section-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
         .section-item .sl { font-size: 11px; color: #999; }
         .section-item .sv { font-size: 13px; color: #333; word-break: break-all; }
@@ -130,7 +132,8 @@
             <div class="filter-group"><label>城市</label><select id="city"><option value="">全部城市</option></select></div>
             <div class="filter-group"><label>数据来源</label><select id="source"><option value="">全部来源</option></select></div>
             <div class="filter-group"><label>采购分类</label><select id="category"><option value="">全部分类</option><option value="工程类">工程类</option><option value="服务类">服务类</option><option value="货物类">货物类</option><option value="其他">其他</option></select></div>
-            <div class="filter-group"><label>公告类型</label><select id="noticeNature"><option value="">全部类型</option></select></div>
+            <div class="filter-group"><label>公告类型</label><select id="bidType"><option value="">全部公告类型</option></select></div>
+            <div class="filter-group"><label>公告性质</label><select id="noticeNature"><option value="">全部性质</option></select></div>
             <div class="filter-group"><label>招标方式</label><select id="biddingMethod"><option value="">全部方式</option></select></div>
             <button class="btn btn-primary" onclick="doSearch()">搜索</button>
             <button class="btn btn-reset" onclick="doReset()">重置</button>
@@ -163,7 +166,8 @@
                 const r = await fetchJSON('/api/filters');
                 if (r.code !== 0) return;
                 fillSelect('source', r.data.sources, '全部来源');
-                fillSelect('noticeNature', r.data.notice_natures, '全部类型');
+                fillSelect('bidType', r.data.bid_types || [], '全部公告类型');
+                fillSelect('noticeNature', r.data.notice_natures, '全部性质');
                 fillSelect('biddingMethod', r.data.bidding_methods, '全部方式');
                 fillSelect('province', r.data.provinces || [], '全部省份');
             } catch (e) { console.error(e); }
@@ -212,6 +216,7 @@
                 city: document.getElementById('city').value,
                 source: document.getElementById('source').value,
                 category: document.getElementById('category').value,
+                bid_type: document.getElementById('bidType').value,
                 notice_nature: document.getElementById('noticeNature').value,
                 bidding_method: document.getElementById('biddingMethod').value,
             });
@@ -224,7 +229,7 @@
                 totalPages = total_pages;
                 if (!items.length) { listEl.innerHTML = '<div class="empty"><div class="icon">📋</div>暂无数据</div>'; document.getElementById('pagination').innerHTML = ''; return; }
                 listEl.innerHTML = items.map(b => {
-                    const isResult = b.bid_type === '交易结果';
+                    const isResult = isWinType(b.bid_type);
                     const isPlan = b.notice_nature === '招标计划';
                     const cardStyle = isResult ? 'border-left-color: #34a853;' : (isPlan ? 'border-left-color: #fbbc04;' : '');
                     const titlePrefix = isResult ? '🏆 ' : '';
@@ -241,6 +246,7 @@
                             ${b.province ? `<span>📍 ${esc(b.province)}${b.city ? ' ' + esc(b.city) : ''}</span>` : ''}
                             ${isResult && b.winner ? `<span>🏆 ${esc(b.winner)}</span>` : ''}
                             ${isResult && b.win_amount ? `<span>💰 ${esc(b.win_amount)}</span>` : ''}
+                            ${isResult && b.winner_contact ? `<span>📞 ${esc(b.winner_contact)}</span>` : ''}
                             ${!isResult && b.buyer ? `<span>🏢 ${esc(b.buyer)}</span>` : ''}
                             ${!isResult && b.budget ? `<span>💰 ${esc(b.budget)}</span>` : ''}
                             ${!isResult && b.deadline ? `<span>⏰ 截止: ${esc(b.deadline)}</span>` : ''}
@@ -282,6 +288,7 @@
                 { label: '计划发布时间', value: d.deadline },
                 { label: '地区', value: d.province ? d.province + (d.city ? ' ' + d.city : '') : '' },
                 { label: '监管部门', value: d.supervisor },
+                { label: '行业分类', value: d.industry },
             ];
             for (const f of fields) {
                 if (f.value) {
@@ -321,7 +328,7 @@
                 const r = await fetchJSON('/api/bids/' + id);
                 if (r.code !== 0) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
                 const d = r.data;
-                const isResult = d.bid_type === '交易结果';
+                const isResult = isWinType(d.bid_type);
                 const isPlan = d.notice_nature === '招标计划';
 
                 if (isPlan) {
@@ -345,12 +352,25 @@
                     <div class="detail-item"><div class="dl">发布时间</div><div class="dv">${d.publish_date?fmtDate(d.publish_date):'-'}</div></div>
                     <div class="detail-item"><div class="dl">投标截止日期</div><div class="dv">${esc(d.deadline||'-')}</div></div>
                     <div class="detail-item"><div class="dl">开标时间</div><div class="dv">${esc(d.open_bid_time||'-')}</div></div>
-                    ${(d.notice_nature==='中标公示'||d.notice_nature==='成交公示'||d.notice_nature==='中标结果') && d.winner ? '<div class="detail-item"><div class="dl">🏆 中标人</div><div class="dv" style="color:#34a853;font-weight:700;">' + esc(d.winner) + '</div></div>' : ''}
-                    ${(d.notice_nature==='中标公示'||d.notice_nature==='成交公示'||d.notice_nature==='中标结果') && d.winner_contact ? '<div class="detail-item"><div class="dl">📞 中标人联系方式</div><div class="dv">' + esc(d.winner_contact) + '</div></div>' : ''}
+                    ${isResult && d.winner ? '<div class="detail-item"><div class="dl">🏆 中标人</div><div class="dv" style="color:#34a853;font-weight:700;">' + esc(d.winner) + '</div></div>' : ''}
+                    ${isResult && d.winner_contact ? '<div class="detail-item"><div class="dl">📞 中标人联系方式</div><div class="dv">' + esc(d.winner_contact) + '</div></div>' : ''}
                     <div class="detail-item full"><div class="dl">监管部门</div><div class="dv">${esc(d.supervisor||'-')}</div></div>
+                    <div class="detail-item full"><div class="dl">行业分类</div><div class="dv">${esc(d.industry||'-')}</div></div>
                     ${isResult && d.winner ? '<div class="detail-item full"><div class="dl">🏆 中标单位</div><div class="dv" style="color:#34a853;font-weight:700;">' + esc(d.winner) + '</div></div>' : ''}
                     ${isResult && d.win_amount ? '<div class="detail-item full"><div class="dl">💰 中标金额</div><div class="dv" style="color:#34a853;font-weight:700;">' + esc(d.win_amount) + '</div></div>' : ''}
                 </div>`;
+                if (d.buyer) {
+                    const buyerContent = d.buyer_profile
+                        ? esc(d.buyer_profile).replace(/\n/g,'<br>')
+                        : '<span class="empty-tip">暂无公开信息</span>';
+                    html += `<div class="section-title">🏢 采购单位概况</div><div class="profile-box">${buyerContent}</div>`;
+                }
+                if (d.winner) {
+                    const winnerContent = d.winner_profile
+                        ? esc(d.winner_profile).replace(/\n/g,'<br>')
+                        : '<span class="empty-tip">暂无公开信息</span>';
+                    html += `<div class="section-title">🏆 中标单位概况</div><div class="profile-box">${winnerContent}</div>`;
+                }
                 if (d.attachments && d.attachments.length) {
                     html += `<div class="section-title">附件链接（共 ${d.attachments.length} 个）</div>`;
                     d.attachments.forEach(att => {
@@ -772,6 +792,20 @@
                 }
         function fmtDate(s) { return s ? s.substring(0,16).replace('T',' ') : ''; }
         function getTagClass(t) { if (t.includes('招标') && !t.includes('中标')) return 'tag-zb'; if (t.includes('中标')||t.includes('成交')) return 'tag-zbgs'; return 'tag-other'; }
+        // 是否为中标/成交结果 (涵盖所有中标阶段的 bid_type)
+        // 数据来源: 8 种 bid_type (数据库实际) + Lanzhou 县级/国企前缀 + 通用关键词
+        function isWinType(bt) {
+            if (!bt) return false;
+            // 1) 精确匹配标准结果类型
+            if (['交易结果','中标公告','成交公告','中标结果','中标结果公示','中标候选人公示','中标公示','成交结果','成交公示','结果公示'].includes(bt)) return true;
+            // 2) 关键词匹配: 含"中标"或"成交" (如"中标/成交公示"、"中标结果变更"、"重大项目-中标/成交公示")
+            if (bt.includes('中标') || bt.includes('成交')) return true;
+            // 3) 尾部"结果公示" (如 Lanzhou "县区交易-结果公示"、"国有企业-结果公示")
+            if (bt.endsWith('结果公示') || bt.endsWith('结果公告')) return true;
+            // 4) 尾部"中标"/"成交" (如"成交结果")
+            if (bt.endsWith('中标') || bt.endsWith('成交')) return true;
+            return false;
+        }
         // 复制链接
         async function copyText(text, btn) {
             if (!text) { alert('链接为空'); return; }

@@ -1,3 +1,4 @@
+import time
 from flask import Flask, jsonify, request, render_template, send_from_directory
 from flask_cors import CORS
 from bid_collector.db.mysql_helper import db_manager, init_database
@@ -79,6 +80,7 @@ def plan_detail(bid_id):
 
 @app.route("/api/bids", methods=["GET"])
 def get_bids():
+    _t_start = time.perf_counter()
     try:
         page = request.args.get("page", 1, type=int)
         page_size = request.args.get("page_size", 20, type=int)
@@ -103,6 +105,13 @@ def get_bids():
             sort_by = "publish_date"
         if sort_order not in ("asc", "desc"):
             sort_order = "desc"
+
+        logger.info(
+            f"[get_bids] 入参 ip={request.remote_addr} page={page} page_size={page_size} "
+            f"sort={sort_by}/{sort_order} keyword='{keyword}' source='{source}' "
+            f"bid_type='{bid_type}' category='{category}' notice_nature='{notice_nature}' "
+            f"bidding_method='{bidding_method}' province='{province}' city='{city}'"
+        )
 
         conditions = []
         params = []
@@ -145,7 +154,9 @@ def get_bids():
             where_clause = "WHERE " + " AND ".join(conditions)
 
         count_sql = f"SELECT COUNT(*) as total FROM bid_info b {where_clause}"
+        _t_count = time.perf_counter()
         count_result = db_manager.query_one(count_sql, tuple(params) if params else None)
+        _t_count_ms = (time.perf_counter() - _t_count) * 1000
         total = count_result["total"] if count_result else 0
 
         offset = (page - 1) * page_size
@@ -153,24 +164,35 @@ def get_bids():
             SELECT b.id, b.source, b.title, b.url, b.buyer, b.buyer_contact,
                    b.agent, b.agent_contact, b.deadline, b.budget,
                    b.publish_date, b.bidding_method, b.supervisor,
-                   b.notice_nature, b.bid_type, b.category, b.open_bid_time, b.created_at,
+                   b.notice_nature, b.bid_type, b.category, b.industry, b.open_bid_time, b.created_at,
                    b.province, b.city, b.parent_id, b.winner, b.win_amount,
-                   CASE WHEN b.transaction_result IS NOT NULL AND b.transaction_result != '' THEN 1 ELSE 0 END as has_result,
-                   CASE WHEN b.correction_content IS NOT NULL AND b.correction_content != '' THEN 1 ELSE 0 END as has_correction
+                   b.buyer_profile, b.winner_profile,
+                   CASE WHEN b.transaction_result IS NOT NULL AND b.transaction_result != '' THEN 1 ELSE 0 END as has_result
             FROM bid_info b
             {where_clause}
             ORDER BY b.{sort_by} {sort_order}
             LIMIT %s OFFSET %s
         """
         data_params = list(params) + [page_size, offset]
+        _t_data = time.perf_counter()
         rows = db_manager.query_all(data_sql, tuple(data_params))
+        _t_data_ms = (time.perf_counter() - _t_data) * 1000
 
+        _t_serialize = time.perf_counter()
         for row in rows:
             for key, value in row.items():
                 if hasattr(value, "isoformat"):
                     row[key] = value.isoformat()
+        _t_serialize_ms = (time.perf_counter() - _t_serialize) * 1000
 
         total_pages = (total + page_size - 1) // page_size
+
+        _t_total_ms = (time.perf_counter() - _t_start) * 1000
+        logger.info(
+            f"[get_bids] 出参 total={total} total_pages={total_pages} "
+            f"rows={len(rows)} 耗时: count={_t_count_ms:.1f}ms data={_t_data_ms:.1f}ms "
+            f"serialize={_t_serialize_ms:.1f}ms total={_t_total_ms:.1f}ms"
+        )
 
         return jsonify({
             "code": 0,
@@ -183,7 +205,8 @@ def get_bids():
             },
         })
     except Exception as e:
-        logger.error(f"get_bids错误: {e}")
+        _t_total_ms = (time.perf_counter() - _t_start) * 1000
+        logger.error(f"[get_bids] 异常 type={type(e).__name__} msg={e} 耗时={_t_total_ms:.1f}ms")
         import traceback
         logger.error(traceback.format_exc())
         return jsonify({"code": 1, "message": str(e)}), 500
@@ -241,8 +264,12 @@ def get_filters():
         sources = db_manager.query_all(
             "SELECT DISTINCT source FROM bid_info WHERE source IS NOT NULL ORDER BY source"
         )
+        # 公告性质只返回 4 个标准值: 正常公告/变更公告/澄清公告/更正公告
+        # 即使数据中有其他脏值, 也不在前端展示
         notice_natures = db_manager.query_all(
-            "SELECT DISTINCT notice_nature FROM bid_info WHERE notice_nature IS NOT NULL AND notice_nature != '' ORDER BY notice_nature"
+            "SELECT DISTINCT notice_nature FROM bid_info "
+            "WHERE notice_nature IN ('正常公告', '变更公告', '澄清公告', '更正公告') "
+            "ORDER BY notice_nature"
         )
         methods = db_manager.query_all(
             "SELECT DISTINCT bidding_method FROM bid_info WHERE bidding_method IS NOT NULL AND bidding_method != '' ORDER BY bidding_method"
@@ -253,11 +280,19 @@ def get_filters():
         categories = db_manager.query_all(
             "SELECT DISTINCT category FROM bid_info WHERE category IS NOT NULL AND category != '' ORDER BY category"
         )
+        bid_types = db_manager.query_all(
+            "SELECT DISTINCT bid_type FROM bid_info WHERE bid_type IS NOT NULL AND bid_type != '' ORDER BY bid_type"
+        )
         # 各分类数量统计
         category_stats = db_manager.query_all(
             "SELECT category, COUNT(*) as cnt FROM bid_info WHERE category IS NOT NULL AND category != '' GROUP BY category"
         )
+        # 各公告类型数量统计
+        bid_type_stats = db_manager.query_all(
+            "SELECT bid_type, COUNT(*) as cnt FROM bid_info WHERE bid_type IS NOT NULL AND bid_type != '' GROUP BY bid_type"
+        )
         stats = {r["category"]: r["cnt"] for r in category_stats}
+        bid_type_stats_map = {r["bid_type"]: r["cnt"] for r in bid_type_stats}
 
         return jsonify({
             "code": 0,
@@ -267,7 +302,9 @@ def get_filters():
                 "bidding_methods": [r["bidding_method"] for r in methods],
                 "provinces": [r["province"] for r in provinces],
                 "categories": [r["category"] for r in categories],
+                "bid_types": [r["bid_type"] for r in bid_types],
                 "category_stats": stats,
+                "bid_type_stats": bid_type_stats_map,
             },
         })
     except Exception as e:
