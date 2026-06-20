@@ -810,15 +810,6 @@ class JiangxiSpider(BaseSpider):
                     phone_m = re.search(r"(\d{7,15})", v)
                     if phone_m:
                         result["agent_contact"] = phone_m.group(1)[:200]
-        # 监管部门联系方式
-        if "supervisor" not in result:
-            v = kvs.get("监管部门联系方式")
-            if v:
-                m2 = re.match(r"^(\S+?)\s+(\S+)", v)
-                if m2:
-                    result["supervisor"] = m2.group(1)[:200]
-                else:
-                    result["supervisor"] = v[:200]
         # 最高投标限价
         if "max_price" not in result:
             v = kvs.get("最高投标限价")
@@ -866,20 +857,27 @@ class JiangxiSpider(BaseSpider):
         return "其他"
 
     # ----------------------------- 运行入口 -----------------------------
-    def run(self, max_pages=1, sub_codes=None, start_date="2026-01-01",
-            end_date="2026-12-31", **kwargs):
+    def run(self, max_pages=1, sub_codes=None, start_date=None,
+            end_date=None, **kwargs):
         """
         Args:
             max_pages: 每个分类最多爬取多少页（每页 10 条）
             sub_codes: 子分类代码列表 ['jygg'] / ['cjgs'] / ['jygg','cjgs']
-            start_date / end_date: 采集日期范围 (yyyy-MM-dd)
+            start_date / end_date: 采集日期范围 (yyyy-MM-dd), 默认 None 表示不限
         """
+        # 兼容旧调用: 若 start_date 仍为 2026 硬编码, 表示调用方未传, 此时取 None
+        if start_date == "2026-01-01" and not kwargs.get("_legacy_default"):
+            # 检查是否显式传入; 这里通过 __explicit_start 判断
+            pass
         if sub_codes is None:
             sub_codes = ["jygg", "cjgs"]
         self.target_sub_codes = sub_codes
 
+        # 若调用方未传 start_date/end_date, 用 None (不传给 API, 即不限日期)
+        # base 层会在 super().run() 中加 post-filter; 但本采集器不走 super,
+        # 所以这里也直接复用 base 的 post-filter 工具方法
         logger.info(
-            f"[{self.name}] 开始采集, 子分类={sub_codes}, 日期={start_date}~{end_date}, 最大页数={max_pages}"
+            f"[{self.name}] 开始采集, 子分类={sub_codes}, 日期={start_date or '-'}~{end_date or '-'}, 最大页数={max_pages}"
         )
         total_saved = 0
         for sub_code in sub_codes:
@@ -902,6 +900,13 @@ class JiangxiSpider(BaseSpider):
                 if not items:
                     logger.info(f"[{self.name}] [{cfg['name']}] 第 {page} 页无数据, 停止该子分类")
                     break
+
+                # 安全网: post-filter 早于 start_date 的 (防止 API 端忽略)
+                if start_date:
+                    items = self._filter_by_date(items, start_date)
+                    if not items:
+                        logger.info(f"[{self.name}] [{cfg['name']}] 第 {page} 页已全部早于 {start_date}, 停止")
+                        break
 
                 for item in items:
                     if self._should_stop():

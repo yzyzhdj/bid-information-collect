@@ -228,7 +228,6 @@ def init_database():
                     `max_price` VARCHAR(200) DEFAULT NULL COMMENT '最高限价',
                     `publish_date` DATETIME DEFAULT NULL COMMENT '公告发布时间',
                     `bidding_method` VARCHAR(100) DEFAULT NULL COMMENT '招标方式(公开招标/邀请招标/...)',
-                    `supervisor` VARCHAR(300) DEFAULT NULL COMMENT '监管部门(行政监督部门)',
                     `notice_nature` VARCHAR(100) DEFAULT NULL COMMENT '公告性质(招标公告/中标结果/...)',
                     `bid_type` VARCHAR(50) DEFAULT NULL COMMENT '公告类型(招标公告/中标公告/中标候选人公示/...)',
                     `category` VARCHAR(20) DEFAULT NULL COMMENT '采购分类(工程类/服务类/货物类/其他)',
@@ -236,6 +235,7 @@ def init_database():
                     `province` VARCHAR(50) DEFAULT NULL COMMENT '省份',
                     `city` VARCHAR(100) DEFAULT NULL COMMENT '城市/地区',
                     `project_number` VARCHAR(200) DEFAULT NULL COMMENT '项目编号',
+                    `bid_phase` VARCHAR(20) DEFAULT '招标' COMMENT '业务阶段(招标/中标)',
                     `content` LONGTEXT DEFAULT NULL COMMENT '公告正文(清洗后纯文本)',
                     `transaction_result` LONGTEXT DEFAULT NULL COMMENT '成交公示内容(独立 tab 抓取)',
                     `url_hash` VARCHAR(64) NOT NULL COMMENT 'URL SHA-256 哈希(用于去重)',
@@ -259,7 +259,8 @@ def init_database():
                     KEY `idx_created_at` (`created_at`),
                     KEY `idx_province` (`province`),
                     KEY `idx_city` (`city`),
-                    KEY `idx_parent_id` (`parent_id`)
+                    KEY `idx_parent_id` (`parent_id`),
+                    KEY `idx_bid_phase` (`bid_phase`)
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
                 COMMENT='招标信息主表 - 存储各来源的招标/中标公告'
             """)
@@ -333,6 +334,17 @@ def init_database():
                 cursor.execute("ALTER TABLE bid_info ADD COLUMN `project_number` VARCHAR(200) DEFAULT NULL COMMENT '项目编号' AFTER `city`")
                 conn.commit()
                 logger.info("已添加 project_number 字段")
+
+            # bid_phase 字段迁移 (2026-06-19: 引入 2 级分类)
+            cursor.execute("SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'bid_info' AND COLUMN_NAME = 'bid_phase'", (MYSQL_DATABASE,))
+            if not cursor.fetchone():
+                cursor.execute("ALTER TABLE bid_info ADD COLUMN `bid_phase` VARCHAR(20) DEFAULT '招标' COMMENT '业务阶段(招标/中标)' AFTER `bid_type`")
+                try:
+                    cursor.execute("ALTER TABLE bid_info ADD KEY `idx_bid_phase` (`bid_phase`)")
+                except Exception:
+                    pass
+                conn.commit()
+                logger.info("已添加 bid_phase 字段 + idx_bid_phase 索引")
 
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS `api_keys` (

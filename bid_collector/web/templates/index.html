@@ -115,7 +115,7 @@
         <div class="header-inner">
             <div>
                 <h1>招标信息采集系统</h1>
-                <div class="subtitle">中国政府采购网 · 中国招标投标公共服务平台 · 全国公共资源交易平台</div>
+                <div class="subtitle">中国政府采购网 · 全国公共资源交易平台</div>
             </div>
         </div>
     </div>
@@ -287,7 +287,6 @@
                 { label: '发布日期', value: d.publish_date ? fmtDate(d.publish_date) : '' },
                 { label: '计划发布时间', value: d.deadline },
                 { label: '地区', value: d.province ? d.province + (d.city ? ' ' + d.city : '') : '' },
-                { label: '监管部门', value: d.supervisor },
                 { label: '行业分类', value: d.industry },
             ];
             for (const f of fields) {
@@ -354,7 +353,6 @@
                     <div class="detail-item"><div class="dl">开标时间</div><div class="dv">${esc(d.open_bid_time||'-')}</div></div>
                     ${isResult && d.winner ? '<div class="detail-item"><div class="dl">🏆 中标人</div><div class="dv" style="color:#34a853;font-weight:700;">' + esc(d.winner) + '</div></div>' : ''}
                     ${isResult && d.winner_contact ? '<div class="detail-item"><div class="dl">📞 中标人联系方式</div><div class="dv">' + esc(d.winner_contact) + '</div></div>' : ''}
-                    <div class="detail-item full"><div class="dl">监管部门</div><div class="dv">${esc(d.supervisor||'-')}</div></div>
                     <div class="detail-item full"><div class="dl">行业分类</div><div class="dv">${esc(d.industry||'-')}</div></div>
                     ${isResult && d.winner ? '<div class="detail-item full"><div class="dl">🏆 中标单位</div><div class="dv" style="color:#34a853;font-weight:700;">' + esc(d.winner) + '</div></div>' : ''}
                     ${isResult && d.win_amount ? '<div class="detail-item full"><div class="dl">💰 中标金额</div><div class="dv" style="color:#34a853;font-weight:700;">' + esc(d.win_amount) + '</div></div>' : ''}

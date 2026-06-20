@@ -67,7 +67,8 @@ def start_all():
     try:
         data = request.get_json(silent=True) or {}
         max_pages = data.get("max_pages", 5)
-        results = task_manager.start_all(max_pages)
+        start_date = data.get("start_date") or None
+        results = task_manager.start_all(max_pages, start_date=start_date)
         return jsonify({"code": 0, "message": "批量启动完成", "data": {"results": results}})
     except Exception as e:
         logger.error(f"start_all错误: {e}")
@@ -90,8 +91,15 @@ def get_scheduler():
 def start_scheduler():
     try:
         data = request.get_json(silent=True) or {}
-        interval_hours = data.get("interval_hours", 4)
-        ok, msg = task_manager.start_scheduler(interval_hours)
+        # 优先 interval_minutes, 兼容 interval_hours
+        interval_minutes = data.get("interval_minutes")
+        interval_hours = data.get("interval_hours")
+        if interval_minutes is not None:
+            ok, msg = task_manager.start_scheduler(interval_minutes=int(interval_minutes))
+        elif interval_hours is not None:
+            ok, msg = task_manager.start_scheduler(interval_hours=float(interval_hours))
+        else:
+            ok, msg = task_manager.start_scheduler()  # 默认 4 小时
         if ok:
             return jsonify({"code": 0, "message": msg})
         return jsonify({"code": 400, "message": msg}), 400

@@ -384,7 +384,7 @@ def has_html_in_title(title):
 BID_INFO_FIELDS = [
     "source", "title", "url", "buyer", "buyer_contact", "agent",
     "agent_contact", "deadline", "budget", "publish_date",
-    "bidding_method", "supervisor", "notice_nature", "bid_type", "category",
+    "bidding_method", "notice_nature", "bid_type", "bid_phase", "category",
     "open_bid_time", "province", "city", "project_number", "content", "transaction_result",
     "url_hash", "parent_id",
     "winner", "win_amount", "winner_contact", "industry", "buyer_type", "doc_get_time",
@@ -617,6 +617,19 @@ class BaseSpider(ABC):
         except Exception as e:
             logger.debug(f"[{self.name}] 开标时间兜底失败 (忽略): {e}")
 
+        # 兜底: 反向规则 - 若开标时间有值但截止时间为空, 则截止时间 = 开标时间
+        # 业务规则: 公告中只披露一个时间时, 默认该时间同时是截止时间与开标时间
+        try:
+            deadline_val = bid_data.get("deadline")
+            open_bid_val = bid_data.get("open_bid_time")
+            if open_bid_val and not deadline_val:
+                bid_data["deadline"] = open_bid_val
+                logger.debug(
+                    f"[{self.name}] 截止时间兜底=开标时间: {open_bid_val!r} (项目: {title[:30]})"
+                )
+        except Exception as e:
+            logger.debug(f"[{self.name}] 截止时间兜底失败 (忽略): {e}")
+
         # 兜底: 项目编号常常出现在标题中 (如 "xxx项目（项目编号：JXCXR2026-JC-012）竞争性磋商")
         # 如果正文未提取到, 尝试从标题中正则匹配
         # 覆盖所有爬虫, 防止字段空白
@@ -728,7 +741,6 @@ class BaseSpider(ABC):
             "budget": parent_data.get("budget"),
             "publish_date": parent_data.get("publish_date"),
             "bidding_method": parent_data.get("bidding_method"),
-            "supervisor": parent_data.get("supervisor"),
             "notice_nature": "已开标",
             "bid_type": "交易结果",
             "open_bid_time": parent_data.get("open_bid_time"),
@@ -944,8 +956,63 @@ class BaseSpider(ABC):
 
         return False, ""
 
-    def run(self, max_pages=5, **kwargs):
-        logger.info(f"[{self.name}] 开始采集, 最大页数: {max_pages}")
+    def _filter_by_date(self, items, start_date):
+        """按 start_date 后过滤 (供自定义 run() 的子类调用, 作为安全网).
+
+        Args:
+            items: parse_list 返回的 list[dict], 每条含 publish_date/date/pub_date
+            start_date: 'YYYY-MM-DD' 字符串 或 datetime.date
+        Returns:
+            过滤后的 list (只保留发布日期 >= start_date 的项)
+        """
+        from datetime import datetime as _dt, date as _date
+        if not start_date or not items:
+            return items
+        if isinstance(start_date, _date):
+            cutoff = start_date
+        else:
+            try:
+                cutoff = _dt.strptime(str(start_date)[:10], "%Y-%m-%d").date()
+            except (ValueError, TypeError):
+                return items
+        kept = []
+        for it in items:
+            pub = it.get("publish_date") or it.get("date") or it.get("pub_date")
+            if not pub:
+                kept.append(it)
+                continue
+            pub_str = str(pub).strip()[:10]
+            try:
+                pub_d = _dt.strptime(pub_str, "%Y-%m-%d").date()
+            except (ValueError, TypeError):
+                kept.append(it)
+                continue
+            if pub_d >= cutoff:
+                kept.append(it)
+        return kept
+
+    def run(self, max_pages=5, start_date=None, **kwargs):
+        """统一采集入口.
+
+        Args:
+            max_pages: 最多采集多少页
+            start_date: 起始日期 (str 'YYYY-MM-DD' 或 datetime.date), 早于此日期的公告跳过
+                        None 表示不限制. 各 spider 会尝试传给 API; 此外 base 层
+                        也会在 parse_list 之后做 post-filter 作为兜底.
+        """
+        from datetime import date as _date, datetime as _dt
+        cutoff_date = None
+        if start_date:
+            if isinstance(start_date, _date):
+                cutoff_date = start_date
+            else:
+                try:
+                    cutoff_date = _dt.strptime(str(start_date)[:10], "%Y-%m-%d").date()
+                except (ValueError, TypeError):
+                    logger.warning(f"[{self.name}] start_date 格式无效: {start_date!r}, 忽略")
+                    cutoff_date = None
+        cutoff_str = cutoff_date.isoformat() if cutoff_date else "-"
+        logger.info(f"[{self.name}] 开始采集, 最大页数: {max_pages}, 起始日期: {cutoff_str}")
         total_saved = 0
         rate_limited_count = [0]  # 用列表实现 nonlocal
         for page in range(1, max_pages + 1):
@@ -954,7 +1021,7 @@ class BaseSpider(ABC):
                 break
 
             logger.info(f"[{self.name}] 正在采集第 {page} 页...")
-            html = self.fetch_list(page=page, **kwargs)
+            html = self.fetch_list(page=page, start_date=cutoff_date, **kwargs)
             if not html:
                 logger.warning(f"[{self.name}] 第 {page} 页获取失败, 跳过")
                 continue
@@ -978,6 +1045,36 @@ class BaseSpider(ABC):
                 page -= 1  # 重试这一页
                 continue
             rate_limited_count[0] = 0  # 成功一次就重置
+
+            # 日期后过滤 (兜底, 防止 API 层不支持 start_date)
+            if cutoff_date and items:
+                from datetime import datetime as _dt2
+                kept, dropped = [], 0
+                earliest_seen = None
+                for it in items:
+                    pub = it.get("publish_date") or it.get("date") or it.get("pub_date")
+                    if not pub:
+                        kept.append(it)
+                        continue
+                    pub_str = str(pub).strip()[:10]
+                    try:
+                        pub_d = _dt2.strptime(pub_str, "%Y-%m-%d").date()
+                    except (ValueError, TypeError):
+                        kept.append(it)
+                        continue
+                    if earliest_seen is None or pub_d < earliest_seen:
+                        earliest_seen = pub_d
+                    if pub_d < cutoff_date:
+                        dropped += 1
+                    else:
+                        kept.append(it)
+                if dropped:
+                    logger.info(f"[{self.name}] 第 {page} 页日期过滤: 丢弃 {dropped} 条 (< {cutoff_str})")
+                items = kept
+                # 列表按发布日期倒序, 若整页都早于 cutoff, 后续页可提前结束
+                if earliest_seen and earliest_seen < cutoff_date and not kept:
+                    logger.info(f"[{self.name}] 第 {page} 页已全部早于 {cutoff_str}, 提前结束")
+                    break
 
             if not items:
                 logger.info(f"[{self.name}] 第 {page} 页无数据, 停止采集")

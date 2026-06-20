@@ -133,7 +133,6 @@ class CcgpSpider(BaseSpider):
                     "deadline": None,
                     "budget": None,
                     "bidding_method": "公开招标",
-                    "supervisor": None,
                     "notice_nature": "正常公告",
                     "open_bid_time": None,
                     "content": None,
@@ -241,8 +240,6 @@ class CcgpSpider(BaseSpider):
                     result["budget"] = value
                 elif "采购方式" in label:
                     result["bidding_method"] = value
-                elif "同级财政" in label or "监督" in label:
-                    result["supervisor"] = value
         return result
 
     def _extract_from_text(self, text):
@@ -342,11 +339,6 @@ class CcgpSpider(BaseSpider):
                 # 去掉尾部标点: ；;,。 " " (中文/英文分号/逗号/句号/引号)
                 v = m.group(1).strip().rstrip("；;,。\u3000\"'")
                 if v: result["bidding_method"] = v[:50]
-
-        if not result.get("supervisor"):
-            m = re.search(r"(?:监督部门|监管部门|同级财政)[名称]*[：:]\s*([^\s,，。；;\n]+)", text)
-            if m:
-                result["supervisor"] = m.group(1).strip()
 
         if result.get("notice_nature") == "正常公告" or not result.get("notice_nature"):
             if "竞争性磋商" in text[:300]:
@@ -717,7 +709,8 @@ class CcgpSpider(BaseSpider):
 
         return attachments
 
-    def run(self, max_pages=5, **kwargs):
+    def run(self, max_pages=5, start_date=None, **kwargs):
+        """start_date: 静态 HTML 列表, 由 base 层 post-filter 处理."""
         total_saved = 0
         categories = kwargs.get("categories", list(self.LIST_URLS.keys()))
         for category in categories:
@@ -727,7 +720,7 @@ class CcgpSpider(BaseSpider):
             self._current_category = category
             kwargs["category"] = category
             logger.info(f"[{self.name}] 采集分类: {category}")
-            total_saved += super().run(max_pages=max_pages, **kwargs)
+            total_saved += super().run(max_pages=max_pages, start_date=start_date, **kwargs)
         return total_saved
 
     @staticmethod

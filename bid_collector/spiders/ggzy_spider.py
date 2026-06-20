@@ -193,7 +193,6 @@ class GgzySpider(BaseSpider):
                     "deadline": None,
                     "budget": None,
                     "bidding_method": "公开招标",
-                    "supervisor": None,
                     "notice_nature": "正常公告",
                     "open_bid_time": None,
                     "content": None,
@@ -896,9 +895,7 @@ class GgzySpider(BaseSpider):
                 current_section = "buyer"
             elif re.search(r'代\s*理\s*机\s*构|招\s*标\s*代\s*理|代\s*理\s*机\s*构\s*信\s*息', line):
                 current_section = "agent"
-            elif re.search(r'监\s*督\s*部\s*门|监\s*管\s*部\s*门|投\s*诉\s*电\s*话|纪\s*检', line):
-                # 进入监督段, 不再采集 buyer/agent 联系/地址
-                current_section = "supervisor"
+            # 监督段不再设置 current_section 标记 (字段已废弃)
 
             # 地址: "地址：xxx" (在 buyer/agent 段有效)
             m_addr = re.match(r'^\s*地\s*址\s*[：:]\s*(.*)', line)
@@ -930,7 +927,6 @@ class GgzySpider(BaseSpider):
                         buyer_contact_name = val
                     elif current_section == "agent":
                         agent_contact_name = val
-                    # supervisor 段不采集
 
             m = re.search(r'(?:联系电话|联系方式|电话|手机)[：:]\s*(.*)', line)
             if m:
@@ -952,7 +948,6 @@ class GgzySpider(BaseSpider):
                         buyer_contact_phone = val
                     elif current_section == "agent":
                         agent_contact_phone = val
-                    # supervisor 段不采集 buyer/agent
 
             i += 1
 
@@ -1090,10 +1085,8 @@ class GgzySpider(BaseSpider):
                 v = m.group(1).strip().rstrip("；;,。\u3000\"'")
                 if v: result["bidding_method"] = v[:50]
 
-        if not existing.get("supervisor"):
-            m = re.search(r"(?:监督部门|监管部门)[名称]*[：:]\s*([^\s,，。；;\n]+)", text)
-            if m:
-                result["supervisor"] = m.group(1).strip()
+        # 监督部门 (字段已废弃, 不再采集)
+        pass
 
         return result
 
@@ -1190,7 +1183,8 @@ class GgzySpider(BaseSpider):
 
         return attachments
 
-    def run(self, max_pages=5, **kwargs):
+    def run(self, max_pages=5, start_date=None, **kwargs):
+        """start_date: 由 base 层 post-filter 处理 (本采集器 API 不支持 start_date)."""
         categories = kwargs.get("categories", DEFAULT_CATEGORIES)
         total_saved = 0
         for cat in categories:
@@ -1200,7 +1194,7 @@ class GgzySpider(BaseSpider):
             kwargs["deal_classify"] = cat["deal_classify"]
             kwargs["deal_stage"] = cat["deal_stage"]
             logger.info(f"[{self.name}] 采集分类: {cat['label']}")
-            total_saved += super().run(max_pages=max_pages, **kwargs)
+            total_saved += super().run(max_pages=max_pages, start_date=start_date, **kwargs)
         return total_saved
 
     @staticmethod

@@ -39,8 +39,17 @@ def _get_lock(key: str) -> threading.Lock:
         return _company_locks[key]
 
 
-def is_winner_notice(notice_nature: str, bid_type: str = "") -> bool:
-    """判断公告类型是否为成交公示 (需要补全中标单位概况)."""
+def is_winner_notice(bid_phase: str, notice_nature: str = "", bid_type: str = "") -> bool:
+    """判断公告类型是否为成交公示 (需要补全中标单位概况).
+
+    触发条件 (任一满足):
+      1. bid_phase == '中标' (新分类体系, 最可靠)
+      2. notice_nature / bid_type 包含中标相关关键词 (兼容历史数据)
+    """
+    # 1. 优先用 bid_phase 一级分类判断
+    if bid_phase == "中标":
+        return True
+    # 2. 关键词兜底 (兼容 bid_phase 尚未填充的历史/异常数据)
     text = f"{notice_nature or ''} {bid_type or ''}"
     for kw in WINNER_NOTICE_KEYWORDS:
         if kw in text:
@@ -52,7 +61,7 @@ def _fetch_record(bid_id: int) -> Optional[Dict[str, Any]]:
     """从 DB 读取记录."""
     rows = db_manager.query_all(
         "SELECT id, title, source, notice_nature, bid_type, category, "
-        "buyer, buyer_profile, winner, winner_profile, "
+        "buyer, buyer_profile, winner, winner_profile, bid_phase, "
         "DATE(created_at) AS dt "
         "FROM bid_info WHERE id = %s",
         (bid_id,),
@@ -90,12 +99,13 @@ def _do_enrich(bid_id: int):
                 else:
                     logger.debug(f"[DeepSeek] ID={bid_id} buyer={buyer!r} 查无信息")
 
-        # 2. 中标单位概况: 公告类型是成交公示, 且 winner_profile 为空
+        # 2. 中标单位概况: bid_phase='中标' (或兼容旧关键词), 且 winner_profile 为空
         winner = (rec.get("winner") or "").strip()
         winner_profile = (rec.get("winner_profile") or "").strip()
         notice_nature = rec.get("notice_nature") or ""
         bid_type = rec.get("bid_type") or ""
-        if is_winner_notice(notice_nature, bid_type) and winner and not winner_profile and len(winner) >= 4:
+        bid_phase = rec.get("bid_phase") or ""
+        if is_winner_notice(bid_phase, notice_nature, bid_type) and winner and not winner_profile and len(winner) >= 4:
             lock = _get_lock(f"winner::{winner}")
             with lock:
                 profile = enrich_winner(winner)

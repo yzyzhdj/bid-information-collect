@@ -86,6 +86,7 @@ def get_bids():
         page_size = request.args.get("page_size", 20, type=int)
         keyword = request.args.get("keyword", "").strip()
         source = request.args.get("source", "").strip()
+        bid_phase = request.args.get("bid_phase", "").strip()
         bid_type = request.args.get("bid_type", "").strip()
         category = request.args.get("category", "").strip()
         notice_nature = request.args.get("notice_nature", "").strip()
@@ -163,8 +164,8 @@ def get_bids():
         data_sql = f"""
             SELECT b.id, b.source, b.title, b.url, b.buyer, b.buyer_contact,
                    b.agent, b.agent_contact, b.deadline, b.budget,
-                   b.publish_date, b.bidding_method, b.supervisor,
-                   b.notice_nature, b.bid_type, b.category, b.industry, b.open_bid_time, b.created_at,
+                   b.publish_date, b.bidding_method,
+                   b.notice_nature, b.bid_type, b.bid_phase, b.category, b.industry, b.open_bid_time, b.created_at,
                    b.province, b.city, b.parent_id, b.winner, b.win_amount,
                    b.buyer_profile, b.winner_profile,
                    CASE WHEN b.transaction_result IS NOT NULL AND b.transaction_result != '' THEN 1 ELSE 0 END as has_result
@@ -291,8 +292,16 @@ def get_filters():
         bid_type_stats = db_manager.query_all(
             "SELECT bid_type, COUNT(*) as cnt FROM bid_info WHERE bid_type IS NOT NULL AND bid_type != '' GROUP BY bid_type"
         )
+        # 业务阶段数量统计
+        bid_phase_stats = db_manager.query_all(
+            "SELECT bid_phase, COUNT(*) as cnt FROM bid_info WHERE bid_phase IS NOT NULL AND bid_phase != '' GROUP BY bid_phase"
+        )
+        bid_phases = db_manager.query_all(
+            "SELECT DISTINCT bid_phase FROM bid_info WHERE bid_phase IS NOT NULL AND bid_phase != '' ORDER BY bid_phase"
+        )
         stats = {r["category"]: r["cnt"] for r in category_stats}
         bid_type_stats_map = {r["bid_type"]: r["cnt"] for r in bid_type_stats}
+        bid_phase_stats_map = {r["bid_phase"]: r["cnt"] for r in bid_phase_stats}
 
         return jsonify({
             "code": 0,
@@ -303,8 +312,10 @@ def get_filters():
                 "provinces": [r["province"] for r in provinces],
                 "categories": [r["category"] for r in categories],
                 "bid_types": [r["bid_type"] for r in bid_types],
+                "bid_phases": [r["bid_phase"] for r in bid_phases],
                 "category_stats": stats,
                 "bid_type_stats": bid_type_stats_map,
+                "bid_phase_stats": bid_phase_stats_map,
             },
         })
     except Exception as e:

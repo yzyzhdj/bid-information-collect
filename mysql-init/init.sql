@@ -15,7 +15,7 @@ SET NAMES utf8mb4 COLLATE utf8mb4_unicode_ci;
 
 -- =====================================================================
 --  表: bid_info  招标信息主表
---  说明: 存储从各采集器 (CCGP/GGZY/江西/甘肃/青海/CEB等) 抓取到的招标/中标公告
+--  说明: 存储从各采集器 (CCGP/GGZY/江西/甘肃/青海等) 抓取到的招标/中标公告
 -- =====================================================================
 CREATE TABLE IF NOT EXISTS bid_info (
     id              BIGINT UNSIGNED AUTO_INCREMENT  PRIMARY KEY                                          COMMENT '主键ID',
@@ -41,7 +41,6 @@ CREATE TABLE IF NOT EXISTS bid_info (
     notice_nature   VARCHAR(100)                  DEFAULT NULL                                           COMMENT '公告性质(招标公告/中标结果/成交公示/...)',
     category        VARCHAR(20)                   DEFAULT NULL                                           COMMENT '采购分类(工程类/服务类/货物类/其他)',
     bidding_method  VARCHAR(100)                  DEFAULT NULL                                           COMMENT '招标方式(公开招标/邀请招标/竞争性磋商/竞争性谈判/询价/...)',
-    supervisor      VARCHAR(300)                  DEFAULT NULL                                           COMMENT '监管部门(行政监督部门)',
 
     -- 时间/金额
     deadline        VARCHAR(200)                  DEFAULT NULL                                           COMMENT '投标截止时间(原文保留字符串格式)',

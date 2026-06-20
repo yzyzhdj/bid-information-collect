@@ -24,7 +24,7 @@ class SpiderTaskManager:
         self._stop_events = {}
         self._scheduler_thread = None
         self._scheduler_running = False
-        self._scheduler_interval = 4
+        self._scheduler_interval_minutes = 240  # 默认 4 小时 = 240 分钟
         self._task_history = []
         self._tasks_lock = threading.Lock()
         self._scheduler_lock = threading.Lock()
@@ -38,11 +38,6 @@ class SpiderTaskManager:
                 "name": "ccgp",
                 "label": "中国政府采购网",
                 "description": "采集中国政府采购网的招标公告和中标公告",
-            },
-            {
-                "name": "ceb",
-                "label": "中国招标投标公共服务平台",
-                "description": "采集中国招标投标公共服务平台的招标信息",
             },
             {
                 "name": "ggzy",
@@ -121,7 +116,7 @@ class SpiderTaskManager:
                 "error_location": task.get("error_location"),
             }
 
-    def start_task(self, name, max_pages=5):
+    def start_task(self, name, max_pages=5, start_date=None):
         with self._tasks_lock:
             task = self._tasks.get(name)
             if not task:
@@ -139,20 +134,21 @@ class SpiderTaskManager:
             task["collected"] = 0
             task["skipped"] = 0
             task["error"] = None
+            task["start_date"] = start_date
 
             thread = threading.Thread(
                 target=self._run_spider,
-                args=(name, max_pages),
+                args=(name, max_pages, start_date),
                 daemon=True,
             )
             task["thread"] = thread
             thread.start()
             return True, f"采集器 {task['label']} 已启动"
 
-    def start_all(self, max_pages=5):
+    def start_all(self, max_pages=5, start_date=None):
         results = []
         for name in self._tasks:
-            ok, msg = self.start_task(name, max_pages)
+            ok, msg = self.start_task(name, max_pages, start_date)
             results.append({"name": name, "success": ok, "message": msg})
             if ok:
                 time.sleep(0.5)
@@ -178,22 +174,33 @@ class SpiderTaskManager:
     def get_scheduler_status(self):
         return {
             "running": self._scheduler_running,
-            "interval_hours": self._scheduler_interval,
+            "interval_minutes": self._scheduler_interval_minutes,
+            "interval_hours": round(self._scheduler_interval_minutes / 60, 2),
             "next_run": self._get_next_run_time(),
         }
 
-    def start_scheduler(self, interval_hours=4):
+    def start_scheduler(self, interval_minutes=240, interval_hours=None):
+        """启动定时任务.
+
+        Args:
+            interval_minutes: 间隔分钟数 (推荐)
+            interval_hours: 间隔小时数 (兼容旧 API)
+        """
         if self._scheduler_running:
             return False, "定时任务已在运行"
 
-        self._scheduler_interval = interval_hours
+        if interval_hours is not None:
+            interval_minutes = int(interval_hours * 60)
+        interval_minutes = max(1, int(interval_minutes))
+
+        self._scheduler_interval_minutes = interval_minutes
         self._scheduler_running = True
         self._scheduler_thread = threading.Thread(
             target=self._scheduler_loop,
             daemon=True,
         )
         self._scheduler_thread.start()
-        return True, f"定时任务已启动，每 {interval_hours} 小时执行一次"
+        return True, f"定时任务已启动，每 {interval_minutes} 分钟执行一次"
 
     def stop_scheduler(self):
         if not self._scheduler_running:
@@ -203,15 +210,31 @@ class SpiderTaskManager:
         return True, "定时任务已停止"
 
     def _scheduler_loop(self):
-        logger.info(f"定时采集启动，间隔 {self._scheduler_interval} 小时")
-        self.start_all(max_pages=3)
+        interval = self._scheduler_interval_minutes
+        logger.info(f"定时采集启动，间隔 {interval} 分钟")
+        # 定时任务默认只采集最近 1 天 (避免重复拉历史数据)
+        from datetime import timedelta
+        default_start = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        self.start_all(max_pages=3, start_date=default_start)
 
+        # 轮询间隔: 短间隔时 (≤10 min) 用 15s, 否则 60s
+        poll_sec = 15 if interval <= 10 else 60
         while self._scheduler_running:
-            time.sleep(60)
+            time.sleep(poll_sec)
             next_run = self._get_next_run_time()
-            if next_run and datetime.now() >= next_run:
+            # next_run 可能是 datetime 或 str (兼容)
+            if isinstance(next_run, str):
+                try:
+                    next_run_dt = datetime.fromisoformat(next_run)
+                except ValueError:
+                    next_run_dt = None
+            else:
+                next_run_dt = next_run
+            if next_run_dt and datetime.now() >= next_run_dt:
                 logger.info("定时任务触发采集")
-                self.start_all(max_pages=3)
+                # 每次定时按当前时间动态计算
+                cur_start = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+                self.start_all(max_pages=3, start_date=cur_start)
                 self._task_history.append({
                     "triggered_at": datetime.now().isoformat(),
                     "type": "scheduled",
@@ -225,10 +248,10 @@ class SpiderTaskManager:
             return datetime.now().isoformat()
         latest_start = max(t["started_at"] for t in running_tasks if t["started_at"])
         from datetime import timedelta
-        next_time = latest_start + timedelta(hours=self._scheduler_interval)
+        next_time = latest_start + timedelta(minutes=self._scheduler_interval_minutes)
         return next_time.isoformat()
 
-    def _run_spider(self, name, max_pages):
+    def _run_spider(self, name, max_pages, start_date=None):
         with self._tasks_lock:
             task = self._tasks.get(name)
             if not task:
@@ -304,11 +327,11 @@ class SpiderTaskManager:
             spider.fetch_list = logging_fetch_list
 
             with self._tasks_lock:
-                task["progress"] = f"开始采集 (最多 {max_pages} 页)"
+                task["progress"] = f"开始采集 (最多 {max_pages} 页, 起始日期: {start_date or '不限'})"
 
-            self.add_log(name, f"🚀 启动采集, 预计最多 {max_pages} 页", "info")
+            self.add_log(name, f"🚀 启动采集, 预计最多 {max_pages} 页, 起始日期: {start_date or '不限'}", "info")
 
-            count = spider.run(max_pages=max_pages)
+            count = spider.run(max_pages=max_pages, start_date=start_date)
 
             with self._tasks_lock:
                 if self.should_stop(name):

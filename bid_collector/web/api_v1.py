@@ -1,9 +1,9 @@
 from flask import Blueprint, request, jsonify, g
 from bid_collector.db.mysql_helper import db_manager
 from bid_collector.db.enums import (
-    BID_TYPE_SET, NOTICE_NATURE_SET, CATEGORY_SET, INDUSTRY_SET,
-    is_valid_bid_type, is_valid_notice_nature, is_valid_category, is_valid_industry,
-    BID_TYPE_VALUES, NOTICE_NATURE_VALUES, CATEGORY_VALUES, INDUSTRY_VALUES,
+    BID_PHASE_SET, BID_TYPE_SET, NOTICE_NATURE_SET, CATEGORY_SET, INDUSTRY_SET,
+    is_valid_bid_phase, is_valid_bid_type, is_valid_notice_nature, is_valid_category, is_valid_industry,
+    BID_PHASE_VALUES, BID_TYPE_VALUES, NOTICE_NATURE_VALUES, CATEGORY_VALUES, INDUSTRY_VALUES,
 )
 from bid_collector.web.auth import authenticate_api_key
 from loguru import logger
@@ -49,6 +49,7 @@ def list_bids():
         page_size = request.args.get("page_size", 20, type=int)
         keyword = request.args.get("keyword", "").strip()
         source = request.args.get("source", "").strip()
+        bid_phase = request.args.get("bid_phase", "").strip()
         bid_type = request.args.get("bid_type", "").strip()
         notice_nature = request.args.get("notice_nature", "").strip()
         industry = request.args.get("industry", "").strip()
@@ -144,12 +145,16 @@ def list_bids():
         total = count_result["total"] if count_result else 0
 
         offset = (page - 1) * page_size
+        # 列表: 排除 content / transaction_result / url_hash (太大, 详情接口返回)
         data_sql = f"""
-            SELECT b.id, b.title, b.project_number, b.buyer, b.buyer_contact,
-                   b.agent, b.agent_contact, b.deadline, b.budget,
-                   b.publish_date, b.bidding_method, b.supervisor,
-                   b.notice_nature, b.bid_type, b.industry, b.category, b.open_bid_time,
-                   b.province, b.city, b.winner, b.win_amount,
+            SELECT b.id, b.source, b.url, b.title, b.project_number, b.buyer,
+                   b.buyer_contact, b.buyer_address, b.buyer_type,
+                   b.agent, b.agent_contact, b.agent_address,
+                   b.deadline, b.budget, b.max_price,
+                   b.publish_date, b.bidding_method,
+                   b.notice_nature, b.bid_type, b.bid_phase, b.industry, b.category, b.open_bid_time,
+                   b.province, b.city, b.parent_id,
+                   b.winner, b.winner_contact, b.win_amount, b.doc_get_time,
                    b.created_at, b.updated_at,
                    b.buyer_profile, b.winner_profile
             FROM bid_info b
@@ -194,9 +199,10 @@ def get_bid_detail(bid_id):
             return jsonify({"code": 404, "message": "未找到该招标信息"}), 404
 
         _serialize_row(row)
-        
-        row.pop('url', None)
-        row.pop('source', None)
+
+        # 详情接口: 保留所有字段 (url / source / content / transaction_result 全部对外)
+        # url_hash 是内部去重键, 不对外
+        row.pop('url_hash', None)
 
         sections = db_manager.query_all(
             "SELECT * FROM bid_section WHERE bid_id = %s ORDER BY id", (bid_id,)
@@ -220,13 +226,25 @@ def get_bid_detail(bid_id):
 
         if row.get("parent_id"):
             parent = db_manager.query_one(
-                "SELECT id, title, bid_type, publish_date FROM bid_info WHERE id = %s",
+                "SELECT id, source, url, title, project_number, buyer, buyer_contact, "
+                "buyer_address, buyer_type, agent, agent_contact, agent_address, "
+                "deadline, budget, max_price, publish_date, bidding_method, "
+                "notice_nature, bid_type, bid_phase, industry, category, open_bid_time, "
+                "province, city, winner, winner_contact, win_amount, doc_get_time, "
+                "buyer_profile, winner_profile "
+                "FROM bid_info WHERE id = %s",
                 (row["parent_id"],),
             )
             row["parent_bid"] = _serialize_row(parent)
         else:
             children = db_manager.query_all(
-                "SELECT id, title, bid_type, winner, win_amount, publish_date FROM bid_info WHERE parent_id = %s",
+                "SELECT id, source, url, title, project_number, buyer, buyer_contact, "
+                "buyer_address, buyer_type, agent, agent_contact, agent_address, "
+                "deadline, budget, max_price, publish_date, bidding_method, "
+                "notice_nature, bid_type, bid_phase, industry, category, open_bid_time, "
+                "province, city, winner, winner_contact, win_amount, doc_get_time, "
+                "buyer_profile, winner_profile "
+                "FROM bid_info WHERE parent_id = %s",
                 (bid_id,),
             )
             row["child_bids"] = [_serialize_row(c) for c in children]
@@ -265,12 +283,17 @@ def search_bids():
         total = count_result["total"] if count_result else 0
 
         offset = (page - 1) * page_size
+        # 搜索: 与列表保持一致, 排除 content/transaction_result/url_hash
         data_sql = """
-            SELECT b.id, b.title, b.project_number, b.buyer, b.buyer_contact,
-                   b.agent, b.agent_contact, b.deadline, b.budget,
-                   b.publish_date, b.bidding_method, b.bid_type, b.industry,
-                   b.notice_nature, b.category, b.supervisor,
-                   b.province, b.city, b.winner, b.win_amount, b.created_at,
+            SELECT b.id, b.source, b.url, b.title, b.project_number, b.buyer,
+                   b.buyer_contact, b.buyer_address, b.buyer_type,
+                   b.agent, b.agent_contact, b.agent_address,
+                   b.deadline, b.budget, b.max_price,
+                   b.publish_date, b.bidding_method,
+                   b.notice_nature, b.bid_type, b.bid_phase, b.industry, b.category, b.open_bid_time,
+                   b.province, b.city, b.parent_id,
+                   b.winner, b.winner_contact, b.win_amount, b.doc_get_time,
+                   b.created_at, b.updated_at,
                    b.buyer_profile, b.winner_profile
             FROM bid_info b
             WHERE b.title LIKE %s OR b.buyer LIKE %s OR b.agent LIKE %s
@@ -349,12 +372,13 @@ def get_stats():
 def get_filters():
     try:
         # 即便 filters 接口本身不消费这些字段, 也对 query 中的
-        # notice_nature / bid_type / industry 进行白名单校验, 防止非法值传入.
+        # notice_nature / bid_type / industry / bid_phase 进行白名单校验, 防止非法值传入.
         # (兜底防护: 调用方可能误把过滤参数拼到 /filters 上)
         notice_nature_param = request.args.get("notice_nature", "").strip()
         bid_type_param = request.args.get("bid_type", "").strip()
         industry_param = request.args.get("industry", "").strip()
         category_param = request.args.get("category", "").strip()
+        bid_phase_param = request.args.get("bid_phase", "").strip()
         for err in (
             _validate_enum_param(
                 notice_nature_param, NOTICE_NATURE_SET, NOTICE_NATURE_VALUES, "notice_nature"
@@ -367,6 +391,9 @@ def get_filters():
             ),
             _validate_enum_param(
                 category_param, CATEGORY_SET, CATEGORY_VALUES, "category"
+            ),
+            _validate_enum_param(
+                bid_phase_param, BID_PHASE_SET, BID_PHASE_VALUES, "bid_phase"
             ),
         ):
             if err is not None:
@@ -395,6 +422,15 @@ def get_filters():
         industries = db_manager.query_all(
             "SELECT DISTINCT industry FROM bid_info WHERE industry IS NOT NULL AND industry != '' ORDER BY industry"
         )
+        cities = db_manager.query_all(
+            "SELECT DISTINCT city FROM bid_info WHERE city IS NOT NULL AND city != '' ORDER BY city"
+        )
+        buyer_types = db_manager.query_all(
+            "SELECT DISTINCT buyer_type FROM bid_info WHERE buyer_type IS NOT NULL AND buyer_type != '' ORDER BY buyer_type"
+        )
+        bid_phases = db_manager.query_all(
+            "SELECT DISTINCT bid_phase FROM bid_info WHERE bid_phase IS NOT NULL AND bid_phase != '' ORDER BY bid_phase"
+        )
 
         response = jsonify({
             "code": 0,
@@ -404,9 +440,12 @@ def get_filters():
                 "notice_natures": [r["notice_nature"] for r in notice_natures],
                 "bidding_methods": [r["bidding_method"] for r in methods],
                 "provinces": [r["province"] for r in provinces],
+                "cities": [r["city"] for r in cities],
                 "bid_types": [r["bid_type"] for r in bid_types],
+                "bid_phases": [r["bid_phase"] for r in bid_phases],
                 "categories": [r["category"] for r in categories],
                 "industries": [r["industry"] for r in industries],
+                "buyer_types": [r["buyer_type"] for r in buyer_types],
             },
         })
         for k, v in _rate_headers().items():

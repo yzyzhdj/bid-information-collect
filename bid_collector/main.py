@@ -4,7 +4,6 @@ from loguru import logger
 from bid_collector.config import LOG_FILE, SCHEDULE_INTERVAL_HOURS
 from bid_collector.db.mysql_helper import init_database, db_manager
 from bid_collector.spiders.ccgp_spider import CcgpSpider
-from bid_collector.spiders.ceb_spider import CebSpider
 from bid_collector.spiders.ggzy_spider import GgzySpider
 from bid_collector.spiders.lanzhou_spider import LanzhouSpider
 from bid_collector.spiders.jiangxi_spider import JiangxiSpider
@@ -31,7 +30,6 @@ def setup_logging():
 
 SPIDERS = {
     "ccgp": CcgpSpider,
-    "ceb": CebSpider,
     "ggzy": GgzySpider,
     "lanzhou": LanzhouSpider,
     "jiangxi": JiangxiSpider,
@@ -90,7 +88,7 @@ def main():
         type=str,
         default=None,
         choices=list(SPIDERS.keys()),
-        help="指定采集器 (ccgp/ceb/ggzy/lanzhou), 不指定则运行全部",
+        help="指定采集器 (ccgp/ggzy/lanzhou/jiangxi/qhggzy), 不指定则运行全部",
     )
     parser.add_argument(
         "--pages",

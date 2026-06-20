@@ -431,22 +431,22 @@ class QhggzySpider(BaseSpider):
         return True, ""
 
     # ----------------------------- 运行入口 -----------------------------
-    def run(self, max_pages=5, sub_codes=None, start_date="2026-01-01",
-            end_date="2026-12-31", **kwargs):
+    def run(self, max_pages=5, sub_codes=None, start_date=None,
+            end_date=None, **kwargs):
         """
         遍历子分类 (jsgc/zfcg) 采集, 每页 10 条.
 
         Args:
             max_pages: 每个子分类最多爬多少页
             sub_codes: 子分类代码列表 ['jsgc'] / ['zfcg'] / ['jsgc','zfcg']
-            start_date / end_date: 采集日期范围 (yyyy-MM-dd)
+            start_date / end_date: 采集日期范围 (yyyy-MM-dd), 默认 None 表示不限
         """
         if sub_codes is None:
             sub_codes = list(self.target_sub_codes)
         self.target_sub_codes = sub_codes
 
         logger.info(
-            f"[{self.name}] 开始采集, 子分类={sub_codes}, 日期={start_date}~{end_date}, 最大页数={max_pages}"
+            f"[{self.name}] 开始采集, 子分类={sub_codes}, 日期={start_date or '-'}~{end_date or '-'}, 最大页数={max_pages}"
         )
         total_saved = 0
         for sub_code in sub_codes:
@@ -473,6 +473,13 @@ class QhggzySpider(BaseSpider):
                 if not items:
                     logger.info(f"[{self.name}] [{cfg['name']}] 第 {page} 页无数据, 停止该子分类")
                     break
+
+                # 安全网: post-filter 早于 start_date 的
+                if start_date:
+                    items = self._filter_by_date(items, start_date)
+                    if not items:
+                        logger.info(f"[{self.name}] [{cfg['name']}] 第 {page} 页已全部早于 {start_date}, 停止")
+                        break
 
                 for item in items:
                     if self._should_stop():
@@ -837,18 +844,8 @@ class QhggzySpider(BaseSpider):
                     result["open_bid_time"] = val[:50]
                     break
 
-        # 11) 监督部门 / 监管部门
-        if not result.get("supervisor"):
-            for pat in [
-                r"(?:监督部门|监管部门|同级财政|行政监督|监督单位|采购人同级财政部门|监管部门联系方式|纪检监督部门)[：:\s]*([^\s,，。；;]{2,80}?)(?=\s*(?:联系电话|电话|地址|地\s*址|$))",
-            ]:
-                m = re.search(pat, text)
-                if m:
-                    val = m.group(1).strip()
-                    val = re.sub(r"^(名称|是)[:：]\s*", "", val)
-                    if val and val not in ("/", "-", "无") and len(val) >= 2:
-                        result["supervisor"] = val[:200]
-                        break
+        # 11) 监督部门 / 监管部门 (字段已废弃, 不再采集)
+        pass
 
         # 12) 采购人地址
         if not result.get("buyer_address"):
@@ -1249,10 +1246,8 @@ class QhggzySpider(BaseSpider):
                     result["agent"] = v[:200]
             return
 
-        # 9) 监督部门
+        # 9) 监督部门 (字段已废弃, 不再采集)
         if any(kw in label for kw in ("监督部门", "监管部门", "同级财政", "行政监督", "纪检监督")):
-            if "supervisor" not in result:
-                result["supervisor"] = value[:200]
             return
 
         # 10) 投标截止时间

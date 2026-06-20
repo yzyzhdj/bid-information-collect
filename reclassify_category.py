@@ -26,7 +26,7 @@ from bid_collector.utils.classifier import (
 
 def main():
     parser = argparse.ArgumentParser(description="重新分类历史标讯数据")
-    parser.add_argument("--source", type=str, default="", help="只处理某个来源 (ccgp/ggzy/ceb/lanzhou/jiangxi)")
+    parser.add_argument("--source", type=str, default="", help="只处理某个来源 (ccgp/ggzy/lanzhou/jiangxi/qhggzy)")
     parser.add_argument("--ids", type=str, default="", help="只处理指定 ID (逗号分隔)")
     parser.add_argument("--only-empty", action="store_true", help="只处理 category 为空的记录 (默认)")
     parser.add_argument("--all", action="store_true", help="处理所有记录 (覆盖已有 category)")

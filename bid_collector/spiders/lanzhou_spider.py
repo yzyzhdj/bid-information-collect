@@ -659,17 +659,18 @@ class LanzhouSpider(BaseSpider):
 
     # ========== 主运行逻辑 ==========
 
-    def _run_search_category(self, category, max_pages):
+    def _run_search_category(self, category, max_pages, start_date=None):
         """运行搜索API类型的分类采集"""
         saved = 0
         cat_name = category["name"]
         categorynums = category["categorynums"]
         page_size = 15
 
-        logger.info(f"[{self.name}] 开始采集分类: {cat_name}")
+        logger.info(f"[{self.name}] 开始采集分类: {cat_name}, 起始日期: {start_date}")
 
         # 先获取总数
-        total, first_records = self._search_api(categorynums, page=0, page_size=page_size)
+        total, first_records = self._search_api(categorynums, page=0, page_size=page_size,
+                                                 start_date=start_date)
         if total == 0:
             logger.info(f"[{self.name}] [{cat_name}] 无数据")
             return 0
@@ -687,7 +688,8 @@ class LanzhouSpider(BaseSpider):
             if page == 0:
                 records = first_records
             else:
-                _, records = self._search_api(categorynums, page=page, page_size=page_size)
+                _, records = self._search_api(categorynums, page=page, page_size=page_size,
+                                              start_date=start_date)
 
             if not records:
                 break
@@ -740,7 +742,6 @@ class LanzhouSpider(BaseSpider):
                         "budget": detail.get("budget", "") if detail else "",
                         "publish_date": item.get("date", "") or (detail.get("date", "") if detail else ""),
                         "bidding_method": detail.get("bidding_method", "") if detail else "",
-                        "supervisor": "",
                         "notice_nature": category["notice_nature"],
                         "bid_type": category["name"],  # 公告类型 (如 招标/资审公告, 中标候选人公示)
                         "category": self._infer_category(item, category),  # 采购分类 (工程类/服务类/货物类/其他)
@@ -884,7 +885,6 @@ class LanzhouSpider(BaseSpider):
                         "budget": info.get("投资额", ""),
                         "publish_date": item.get("date", ""),
                         "bidding_method": info.get("招标方式", ""),
-                        "supervisor": "",
                         "notice_nature": category["notice_nature"],
                         "bid_type": category["name"],  # 公告类型 (如 招标/资审公告, 中标候选人公示)
                         "category": self._infer_category(item, category),  # 采购分类 (工程类/服务类/货物类/其他)
@@ -916,8 +916,8 @@ class LanzhouSpider(BaseSpider):
         logger.info(f"[{self.name}] [{cat_name}] 采集完成, 保存 {saved} 条")
         return saved
 
-    def run(self, max_pages=5, **kwargs):
-        logger.info(f"[{self.name}] 开始采集兰州市公共资源交易中心, 最大页数: {max_pages}")
+    def run(self, max_pages=5, start_date=None, **kwargs):
+        logger.info(f"[{self.name}] 开始采集兰州市公共资源交易中心, 最大页数: {max_pages}, 起始日期: {start_date}")
         total_saved = 0
 
         for category in CATEGORY_CONFIG:
@@ -932,7 +932,7 @@ class LanzhouSpider(BaseSpider):
                 if page_type == "aboutnew":
                     saved = self._run_aboutnew_category(category, max_pages)
                 else:
-                    saved = self._run_search_category(category, max_pages)
+                    saved = self._run_search_category(category, max_pages, start_date=start_date)
                 total_saved += saved
             except Exception as e:
                 logger.error(f"[{self.name}] 分类 {cat_name} 采集异常: {e}")

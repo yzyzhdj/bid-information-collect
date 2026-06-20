@@ -240,10 +240,10 @@
                         <select id="logSpiderFilter" onchange="filterLogs()" style="padding:4px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px;">
                             <option value="">全部采集器</option>
                             <option value="ccgp">中国政府采购网</option>
-                            <option value="ceb">中国招标投标公共服务平台</option>
                             <option value="ggzy">全国公共资源交易平台</option>
                             <option value="lanzhou">兰州市公共资源交易中心</option>
                             <option value="jiangxi">江西省公共资源交易平台</option>
+                            <option value="qhggzy">青海省公共资源交易平台</option>
                         </select>
                         <select id="logLevelFilter" onchange="filterLogs()" style="padding:4px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px;">
                             <option value="">全部级别</option>
@@ -285,6 +285,11 @@
                     <label style="display:flex;align-items:center;font-size:13px;color:#6b7280;">
                         每次采集页数:
                         <input type="number" id="globalMaxPages" value="5" min="1" max="50" style="width:60px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;margin-left:6px;">
+                    </label>
+                    <label style="display:flex;align-items:center;font-size:13px;color:#6b7280;">
+                        起始日期:
+                        <input type="date" id="globalStartDate" style="padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;margin-left:6px;color:#374151;">
+                        <button class="btn btn-outline" onclick="clearStartDate()" style="margin-left:4px;padding:4px 8px;font-size:12px;" title="清空日期 (采集所有数据)">不限</button>
                     </label>
                 </div>
             </div>
@@ -474,7 +479,7 @@
             </div>
 
             <div style="margin-bottom:12px;padding:10px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;font-size:12px;color:#0369a1;">
-                <strong>💡 工作原理：</strong>启用后, 所有采集器（ggzy/ccgp/ceb/lanzhou/jiangxi）的 HTTP 请求都会通过代理IP池发出。
+                <strong>💡 工作原理：</strong>启用后, 所有采集器（ggzy/ccgp/lanzhou/jiangxi/qhggzy）的 HTTP 请求都会通过代理IP池发出。
                 每隔 <span id="proxyRefreshInt">300</span> 秒自动拉新IP, 池用完自动补充。某个IP连续失败3次自动冷却5分钟。
                 <br><strong>注意：</strong>需先在 <a href="http://www.siyetian.com/member/whitelist.html" target="_blank" style="color:#0ea5e9;">siyetian.com/member/whitelist.html</a> 把服务器IP加白名单。
             </div>
@@ -862,7 +867,7 @@ function renderScheduler(sched) {
             <div class="scheduler-dot ${isOn ? 'on' : 'off'}"></div>
             <div>
                 <strong style="font-size:14px;">定时采集 ${isOn ? '运行中' : '已停止'}</strong>
-                ${isOn ? `<br><span class="scheduler-info">每 ${sched.interval_hours} 小时执行一次 | 下次运行: ${sched.next_run ? sched.next_run.replace('T',' ').substring(0,19) : '-'}</span>` : ''}
+                ${isOn ? `<br><span class="scheduler-info">每 ${sched.interval_minutes} 分钟执行一次 | 下次运行: ${sched.next_run ? sched.next_run.replace('T',' ').substring(0,19) : '-'}</span>` : ''}
             </div>
         </div>
     `;
@@ -882,8 +887,31 @@ function statusToTag(status) {
 
 async function startTask(name) {
     const pages = parseInt(document.getElementById('globalMaxPages')?.value || 5);
-    const res = await apiPost(`/admin/collector/tasks/${name}/start`, { max_pages: pages });
-    if (res.code === 0) { loadCollector(); alert(res.message); } else { alert(res.message); }
+    const startDate = document.getElementById('globalStartDate')?.value || '';
+    const res = await apiPost(`/admin/collector/tasks/${name}/start`, { max_pages: pages, start_date: startDate || null });
+    if (res.code === 0) {
+        toast(res.message, 'success');
+        loadTasks();
+    } else {
+        toast(res.message, 'error');
+    }
+}
+
+function clearStartDate() {
+    const el = document.getElementById('globalStartDate');
+    if (el) el.value = '';
+}
+
+async function startAllCollectors() {
+    const pages = parseInt(document.getElementById('globalMaxPages')?.value || 5);
+    const startDate = document.getElementById('globalStartDate')?.value || '';
+    const res = await apiPost('/admin/collector/start-all', { max_pages: pages, start_date: startDate || null });
+    if (res.code === 0) {
+        toast('已启动全部采集器', 'success');
+        loadCollector();
+    } else {
+        toast(res.message, 'error');
+    }
 }
 
 async function stopTask(name) {
@@ -891,18 +919,19 @@ async function stopTask(name) {
     if (res.code === 0) { loadCollector(); } else { alert(res.message); }
 }
 
-async function startAllCollectors() {
-    const pages = parseInt(document.getElementById('globalMaxPages')?.value || 5);
-    const res = await apiPost('/admin/collector/start-all', { max_pages: pages });
-    if (res.code === 0) { loadCollector(); alert('已启动全部采集器'); } else { alert(res.message); }
-}
-
 function showStartScheduler() { openModal('schedulerModal'); }
 async function confirmStartScheduler() {
-    const hours = parseInt(document.getElementById('scheduleInterval').value || 4);
+    const val = parseInt(document.getElementById('scheduleInterval').value || 5);
+    const unit = document.getElementById('scheduleUnit').value;
     closeModal('schedulerModal');
-    const res = await apiPost('/admin/collector/scheduler/start', { interval_hours: hours });
-    if (res.code === 0) { loadCollector(); alert(res.message); } else { alert(res.message); }
+    let body;
+    if (unit === 'minutes') {
+        body = { interval_minutes: val };
+    } else {
+        body = { interval_hours: val };
+    }
+    const res = await apiPost('/admin/collector/scheduler/start', body);
+    if (res.code === 0) { loadCollector(); toast(res.message, 'success'); } else { alert(res.message); }
 }
 async function stopScheduler() {
     const res = await apiPost('/admin/collector/scheduler/stop');

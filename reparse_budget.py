@@ -80,7 +80,7 @@ def main():
   python reparse_budget.py --limit=100
         """,
     )
-    parser.add_argument("--source", type=str, help="只处理指定来源的标讯 (ccgp/ggzy/ceb/lanzhou/jiangxi)")
+    parser.add_argument("--source", type=str, help="只处理指定来源的标讯 (ccgp/ggzy/lanzhou/jiangxi/qhggzy)")
     parser.add_argument("--ids", type=str, help="指定 id 列表, 逗号分隔")
     parser.add_argument("--limit", type=int, help="限制处理条数")
     parser.add_argument("--only-empty", action="store_true", default=True, help="只处理 budget 为空的记录 (默认)")

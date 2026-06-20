@@ -26,7 +26,6 @@ bid_collector/
 │   │   ├── __init__.py
 │   │   ├── base.py            # 爬虫基类
 │   │   ├── ccgp_spider.py     # 中国政府采购网爬虫
-│   │   ├── ceb_spider.py      # 中国电子招标网爬虫
 │   │   └── ggzy_spider.py     # 公共资源交易网爬虫
 │   ├── web/
 │   │   ├── __init__.py
@@ -129,7 +128,7 @@ python run.py --pages 10
 python run.py [OPTIONS]
 
 选项:
-  --spider TEXT     指定采集器 (ccgp/ceb/ggzy), 不指定则运行全部
+  --spider TEXT     指定采集器 (ccgp/ggzy), 不指定则运行全部
   --pages INTEGER   每个采集器采集的最大页数 (默认5)
   --schedule        启用定时采集模式
   --init-db         仅初始化数据库
