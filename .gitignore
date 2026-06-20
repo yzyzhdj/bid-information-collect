@@ -1,79 +1,127 @@
 # Python
 __pycache__/
-*.pyc
-*.pyo
-*.pyd
+*.py[cod]
+*$py.class
+*.egg-info/
+*.so
 .Python
+.pytest_cache/
+.mypy_cache/
 
-# Virtual environment
+# 虚拟环境
 venv/
-.env
-.env.local
-.env.*.local
+.venv/
+env/
+ENV/
 
-# Logs
-*.log
-logs/
-
-# Database
-*.db
-*.sqlite
-
-# IDE
-.vscode/
+# 编辑器 / IDE
 .idea/
+.vscode/
 *.swp
 *.swo
 *~
-
-# OS
 .DS_Store
 Thumbs.db
 
-# Attachments (downloaded files)
-bid_collector/attachments/
-
-# Test files
-test_*.py
-check_*.py
-analyze_*.py
-
-# Node modules
-node_modules/
-
-# Dist/build
-dist/
-build/
-*.egg-info/
-
-# DeepSeek 缓存 (磁盘缓存, 不入仓)
-bid_collector/deepseek_cache/
-
-# 调试脚本与一次性回填脚本 (本地开发用, 不入仓)
+# 临时调试脚本 (以下划线开头的开发用脚本)
+_add_*.py
+_backfill_*.py
+_check_*.py
+_cleanup_*.py
+_clear_*.py
+_convert_*.py
+_create_*.py
+_dbg_*.py
+_enrich_*.py
+_find_*.py
+_fix_*.py
+_full_*.py
+_probe_*.py
+_reparse_*.py
+_scan_*.py
+_show_*.py
+_test_*.py
+_trace_*.py
+_update_*.py
+_verify_*.py
 _*.py
-_*.txt
-_*.md
+!_init_*.py
+
+# 常见调试/开发脚本 (无下划线前缀)
 debug_*.py
-parse_*.py
 dump_*.py
-probe_*.py
 fix_*.py
+probe_*.py
 reprocess_*.py
 save_*.py
+parse_*.py
+scan_*.py
+migrate_*.py
+add_enum_*.py
+reclassify*.py
+reparse*.py
+!reclassify_category.py
+!reparse_budget.py
 
-# 临时样本文件
-*.sample.html
-*.sample.txt
+# 抓取调试输出 / 抓样
+_*.txt
+_*.html
+_*.csv
+_*.json
+_*.xml
 qh_*.html
 qh_*.txt
 gucheng_*.txt
-qh_content_sample.html
-qh_detail_sample.html
+bid_*_sample.*
 
-# 备份
+# 备份与快照
 backup/
+backups/
+*.bak
+*.bak.*
 backup_*.csv
+*.dump
 
-# 一键式 DB 迁移脚本
-mysql-init/add_enum_triggers.py
-mysql-init/migrate_comments_and_cleanup.py
+# 运行时日志
+_*.log
+*.log.bak
+web.log
+bid_collector.log
+bid_collector/bid_collector.log
+bid_collector/*.log
+*.pid
+
+# 缓存目录
+deepseek_cache/
+bid_collector/deepseek_cache/
+.cache/
+.pytest_cache/
+.ruff_cache/
+__pycache__/
+
+# 敏感信息
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+credentials.json
+
+# 运行时数据
+*.pid
+*.sock
+*.sqlite
+*.sqlite3
+*.db
+!bid_collector/db/schema/*.sql
+
+# 抓取的原始数据
+downloads/
+raw/
+*.zip
+*.tar.gz
+
+# 缓存
+.cache/
+.pytest_cache/
+.ruff_cache/
