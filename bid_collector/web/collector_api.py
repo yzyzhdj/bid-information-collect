@@ -300,6 +300,138 @@ def run_migrate():
         return jsonify({"code": 1, "message": str(e), "traceback": traceback.format_exc()}), 500
 
 
+@collector_bp.route("/backfill_open_bid_time", methods=["GET", "POST"])
+@require_admin_token
+def backfill_open_bid_time():
+    """回填 open_bid_time 字段.
+
+    GET  = dry-run (只预览, 不写入)
+    POST + body {"yes": true} = 实际更新
+
+    Query/body 参数:
+      source       - 限定数据源 (默认: 江西省公共资源交易平台)
+      limit        - 最多处理 N 条
+      ids          - 逗号分隔的 ID 列表
+      sample_size  - 预览时返回的样例条数 (默认 10)
+    """
+    import re as _re
+    from bid_collector.db.mysql_helper import db_manager as _dbm
+
+    # 取参数
+    if request.method == "GET":
+        params = request.args
+        do_update = False
+    else:
+        body = request.get_json(silent=True) or {}
+        params = body
+        do_update = bool(body.get("yes"))
+
+    source = (params.get("source") or "江西省公共资源交易平台").strip()
+    limit = int(params.get("limit") or 0)
+    ids_csv = (params.get("ids") or "").strip()
+    sample_size = int(params.get("sample_size") or 10)
+
+    # 与 jiangxi_spider 完全同步的正则
+    PATTERNS = [
+        r"(?:开标时间|磋商时间|开启时间|谈判时间)[：:\s]+([12]\d{3}[\s\-年/.]\d{1,2}[\s月/.]\d{1,2}\s*日?\s*\d{1,2}\s*[：:点时]\s*\d{1,2}\s*分?)",
+        r"提交投标文件截止时间[、，]开标时间和地点\s*([12]\d{3}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*\d{1,2}\s*点\s*\d{1,2}\s*分?)",
+        r"[四五六七八九十]、[、\s]*提交(?:\s*响应\s*文件)?\s*截止时间[、，\s\S]{0,30}?([12]\d{3}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*\d{1,2}\s*点\s*\d{1,2}\s*分?)",
+        r"[一二三四五六七八九十]+、[\s\u3000]*开启[\s\u3000]+([12]\d{3}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*\d{1,2}\s*点\s*\d{1,2}\s*分?)",
+        r"开启[\s\u3000]+([12]\d{3}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*\d{1,2}\s*点\s*\d{1,2}\s*分?)",
+    ]
+
+    def strip_html(html: str) -> str:
+        if not html:
+            return ""
+        s = _re.sub(r"<[^>]+>", " ", html)
+        s = s.replace("\u3000", " ").replace("\xa0", " ")
+        s = _re.sub(r"\s+", " ", s)
+        return s
+
+    def extract(plain: str):
+        for pat in PATTERNS:
+            m = _re.search(pat, plain)
+            if m:
+                return m.group(1).strip()[:50], pat
+        return None, None
+
+    # 构建查询
+    conditions = ["source = %s", "(open_bid_time IS NULL OR TRIM(open_bid_time) = '')"]
+    sql_params = [source]
+    if ids_csv:
+        id_list = [int(x.strip()) for x in ids_csv.split(",") if x.strip().isdigit()]
+        if id_list:
+            ph = ",".join(["%s"] * len(id_list))
+            conditions.append(f"id IN ({ph})")
+            sql_params.extend(id_list)
+    where = "WHERE " + " AND ".join(conditions)
+    limit_clause = f"LIMIT {limit}" if limit else ""
+    sql = f"SELECT id, title, open_bid_time, content FROM bid_info {where} ORDER BY id {limit_clause}"
+    rows = _dbm.query_all(sql, tuple(sql_params))
+
+    fixes = []
+    no_change = []
+    for r in rows:
+        plain = strip_html(r.get("content") or "")
+        new_val, hit_pat = extract(plain)
+        if new_val and new_val != (r.get("open_bid_time") or ""):
+            fixes.append({
+                "id": r["id"],
+                "title": (r.get("title") or "")[:80],
+                "old": r.get("open_bid_time") or "",
+                "new": new_val,
+                "hit_pattern_idx": PATTERNS.index(hit_pat) if hit_pat else None,
+            })
+        else:
+            no_change.append(r["id"])
+
+    summary = {
+        "source": source,
+        "dry_run": not do_update,
+        "total_candidates": len(rows),
+        "to_fix": len(fixes),
+        "no_change": len(no_change),
+    }
+
+    if not do_update:
+        # Dry-run
+        return jsonify({
+            "code": 0,
+            "message": f"DRY-RUN: 共 {len(rows)} 条待处理, 可补全 {len(fixes)} 条",
+            "data": {
+                **summary,
+                "sample": fixes[:sample_size],
+                "note": "这是预览, 未写入数据库. 要实际更新, 用 POST + {\"yes\": true}",
+            }
+        })
+    else:
+        # 实际更新
+        import time as _t
+        start = _t.time()
+        updated = 0
+        failed = []
+        for f in fixes:
+            try:
+                _dbm.execute(
+                    "UPDATE bid_info SET open_bid_time = %s WHERE id = %s",
+                    (f["new"], f["id"]),
+                )
+                updated += 1
+            except Exception as e:
+                failed.append({"id": f["id"], "err": str(e)})
+        elapsed = _t.time() - start
+        return jsonify({
+            "code": 0,
+            "message": f"完成: 修复 {updated}/{len(fixes)} 条, 耗时 {elapsed:.2f}s",
+            "data": {
+                **summary,
+                "updated": updated,
+                "failed": failed,
+                "elapsed_sec": round(elapsed, 2),
+            }
+        })
+
+
 @collector_bp.route("/schema", methods=["GET"])
 @require_admin_token
 def get_schema():

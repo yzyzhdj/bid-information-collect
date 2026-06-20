@@ -188,7 +188,34 @@ def migrate_bid_info_columns():
     return report
 
 
+def verify_database_connection():
+    """安全地验证数据库连接 (不修改任何表结构).
+
+    适用于: 程序启动时的连通性检查, 不影响线上 schema.
+    """
+    try:
+        conn = pymysql.connect(
+            host=MYSQL_HOST, port=MYSQL_PORT, user=MYSQL_USER,
+            password=MYSQL_PASSWORD, database=MYSQL_DATABASE, charset=MYSQL_CHARSET,
+            connect_timeout=5,
+        )
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+        conn.close()
+        logger.info(f"数据库连接正常: {MYSQL_HOST}:{MYSQL_PORT}/{MYSQL_DATABASE}")
+        return True
+    except Exception as e:
+        logger.error(f"数据库连接失败: {e}")
+        return False
+
+
 def init_database():
+    """手动初始化/迁移数据库 (只应由 --init-db 显式触发).
+
+    WARNING: 此函数会修改 bid_info 表结构 (新增列/索引).
+             严禁在程序正常启动时自动调用, 否则会影响同库其他程序.
+    """
     conn = pymysql.connect(
         host=MYSQL_HOST,
         port=MYSQL_PORT,
@@ -422,19 +449,10 @@ def init_database():
             if migrate_report.get("added"):
                 logger.info(f"自动补齐 bid_info 列: {migrate_report['added']}")
 
-            # 清理已废弃的字段 (无任何代码使用且填充率为 0)
-            for col in ("correction_content", "open_bid_record"):
-                cursor.execute(
-                    "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS "
-                    "WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'bid_info' AND COLUMN_NAME = %s",
-                    (MYSQL_DATABASE, col),
-                )
-                if cursor.fetchone():
-                    try:
-                        cursor.execute(f"ALTER TABLE bid_info DROP COLUMN `{col}`")
-                        conn.commit()
-                        logger.info(f"已删除废弃字段: bid_info.{col}")
-                    except Exception as e:
-                        logger.warning(f"删除字段 {col} 失败: {e}")
+            # NOTE: 已废弃字段 correction_content / open_bid_record 不再自动删除.
+            # 原因: 此数据库与同机其他程序共享, 任意删列可能破坏对方的数据契约.
+            # 如确实需要清理, 请管理员手动执行:
+            #   ALTER TABLE bid_info DROP COLUMN `correction_content`;
+            #   ALTER TABLE bid_info DROP COLUMN `open_bid_record`;
     finally:
         pass

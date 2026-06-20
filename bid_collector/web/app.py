@@ -45,6 +45,16 @@ CORS(app, resources={
     }
 })
 
+
+@app.after_request
+def add_no_cache_headers(response):
+    """防止浏览器缓存 admin.html (修复按钮点击不响应问题)."""
+    if request.path.endswith("admin.html") or "/admin" in request.path:
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+    return response
+
 app.register_blueprint(api_v1)
 app.register_blueprint(admin_bp)
 app.register_blueprint(collector_bp)
@@ -57,10 +67,13 @@ def log_request():
 
 
 try:
-    init_database()
-    logger.info("数据库初始化成功")
+    # 启动时仅做连接验证, 不修改任何表结构 (与同库其他程序共享)
+    if verify_database_connection():
+        logger.info("数据库连接正常 (未执行任何 schema 变更)")
+    else:
+        logger.error("数据库连接失败, Web 服务可能无法正常工作")
 except Exception as e:
-    logger.error(f"数据库初始化失败: {e}")
+    logger.error(f"数据库连接验证失败: {e}")
 
 
 @app.route("/")

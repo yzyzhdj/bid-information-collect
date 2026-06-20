@@ -284,7 +284,7 @@
                     <button class="btn btn-outline" onclick="showProxyModal()">🌐 代理IP管理</button>
                     <label style="display:flex;align-items:center;font-size:13px;color:#6b7280;">
                         每次采集页数:
-                        <input type="number" id="globalMaxPages" value="5" min="1" max="50" style="width:60px;padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;margin-left:6px;">
+                        <input type="number" id="globalMaxPages" value="5" min="1" max="50" style="width:80px;height:32px;padding:4px 8px;border:1px solid #d1d5db;border-radius:6px;margin-left:6px;font-size:14px;color:#111;">
                     </label>
                     <label style="display:flex;align-items:center;font-size:13px;color:#6b7280;">
                         起始日期:
@@ -371,8 +371,17 @@
     <div class="modal">
         <div class="modal-header"><h3>配置定时采集</h3><button class="modal-close" onclick="closeModal('schedulerModal')">&times;</button></div>
         <div class="modal-body">
-            <div class="form-group"><label>执行间隔（小时）</label><input type="number" id="scheduleInterval" value="4" min="1" max="168"></div>
-            <p style="font-size:12px;color:#6b7280;">定时任务将按设定间隔自动执行全部采集器，每次默认采集3页。</p>
+            <div class="form-group">
+                <label>执行间隔</label>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:nowrap;">
+                    <input type="number" id="scheduleInterval" value="5" min="1" max="10080" style="flex:0 0 140px;width:140px;height:38px;padding:6px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:16px;color:#111827;background:#fff;">
+                    <select id="scheduleUnit" style="flex:1;height:38px;padding:6px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:14px;color:#111827;background:#fff;">
+                        <option value="minutes">分钟</option>
+                        <option value="hours">小时</option>
+                    </select>
+                </div>
+            </div>
+            <p style="font-size:12px;color:#6b7280;">定时任务将按设定间隔自动执行全部采集器，每次默认采集3页。短间隔（≤10分钟）轮询精度为15秒，长间隔为60秒。</p>
         </div>
         <div class="modal-footer">
             <button class="btn btn-outline" onclick="closeModal('schedulerModal')">取消</button>
@@ -529,6 +538,24 @@ async function apiPost(path, body = null) {
         return data;
     }
     return data;
+}
+
+// 轻量 toast 通知 (success/error/info)
+function toast(message, type = 'info') {
+    let host = document.getElementById('toastHost');
+    if (!host) {
+        host = document.createElement('div');
+        host.id = 'toastHost';
+        host.style.cssText = 'position:fixed;top:24px;right:24px;z-index:99999;display:flex;flex-direction:column;gap:8px;';
+        document.body.appendChild(host);
+    }
+    const el = document.createElement('div');
+    const color = type === 'success' ? '#10b981' : (type === 'error' ? '#ef4444' : '#3b82f6');
+    el.style.cssText = `padding:10px 16px;border-radius:6px;color:#fff;background:${color};box-shadow:0 2px 8px rgba(0,0,0,.15);font-size:13px;max-width:380px;animation:toastFadeIn .2s ease;`;
+    el.textContent = message;
+    host.appendChild(el);
+    setTimeout(() => { el.style.opacity = '0'; el.style.transition = 'opacity .3s'; }, 2500);
+    setTimeout(() => el.remove(), 3000);
 }
 
 async function apiDelete(path) {
@@ -891,7 +918,7 @@ async function startTask(name) {
     const res = await apiPost(`/admin/collector/tasks/${name}/start`, { max_pages: pages, start_date: startDate || null });
     if (res.code === 0) {
         toast(res.message, 'success');
-        loadTasks();
+        loadCollector();
     } else {
         toast(res.message, 'error');
     }
@@ -921,8 +948,9 @@ async function stopTask(name) {
 
 function showStartScheduler() { openModal('schedulerModal'); }
 async function confirmStartScheduler() {
-    const val = parseInt(document.getElementById('scheduleInterval').value || 5);
-    const unit = document.getElementById('scheduleUnit').value;
+    const val = parseInt(document.getElementById('scheduleInterval')?.value || 5);
+    const unitEl = document.getElementById('scheduleUnit');
+    const unit = unitEl ? unitEl.value : 'minutes';  // 缺省按"分钟"处理
     closeModal('schedulerModal');
     let body;
     if (unit === 'minutes') {

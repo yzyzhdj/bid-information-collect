@@ -111,11 +111,17 @@ def main():
     setup_logging()
     logger.info("招标信息采集系统启动")
 
-    init_database()
-
     if args.init_db:
+        # 显式触发: 才允许修改表结构 (新增列/索引)
+        init_database()
         logger.info("数据库初始化完成")
         return
+
+    # 正常启动: 仅做连通性检查, 不修改任何表结构
+    # (此数据库与同机其他程序共享, 重启时严禁自动改表)
+    if not verify_database_connection():
+        logger.error("数据库连接失败, 程序退出")
+        sys.exit(1)
 
     if args.schedule:
         run_scheduled()

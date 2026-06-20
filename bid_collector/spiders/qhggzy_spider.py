@@ -130,8 +130,10 @@ class QhggzySpider(BaseSpider):
         """
         sub_code = kwargs.get("sub_code", "jsgc")
         page_size = kwargs.get("page_size", 10)
-        start_date = kwargs.get("start_date", "2026-01-01")
-        end_date = kwargs.get("end_date", "2026-12-31")
+        # 关键修复: start_date/end_date 为 None/空时不要传 time 字段
+        # (API 在 startTime/endTime 为空字符串时返回 0 条)
+        start_date = kwargs.get("start_date") or None
+        end_date = kwargs.get("end_date") or None
 
         if sub_code not in CATEGORY_TYPE_MAP:
             logger.warning(f"[{self.name}] 未知 sub_code: {sub_code}, 使用默认 jsgc")
@@ -155,11 +157,13 @@ class QhggzySpider(BaseSpider):
             "cl": 5000,
             "terminal": "",
             "condition": [],
-            "time": [{
-                "fieldName": "showdate",
-                "startTime": f"{start_date} 00:00:00",
-                "endTime": f"{end_date} 23:59:59",
-            }],
+            "time": [
+                {
+                    "fieldName": "showdate",
+                    "startTime": f"{start_date} 00:00:00",
+                    "endTime": f"{end_date} 23:59:59",
+                }
+            ] if (start_date and end_date) else [],
             "highlights": "title",
             "unionCondition": [{
                 "fieldName": "categorynum",

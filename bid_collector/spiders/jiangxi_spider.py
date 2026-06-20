@@ -60,8 +60,22 @@ CJGS_CATEGORYNUMS = [
 ]
 
 SUBCATEGORY_MAP = {
-    "jygg": {"nums": JYGG_CATEGORYNUMS, "name": "交易公告", "category": "工程类", "notice_nature": "招标公告"},
-    "cjgs": {"nums": CJGS_CATEGORYNUMS, "name": "成交公示", "category": "工程类", "notice_nature": "中标公示"},
+    "jygg": {
+        "nums": JYGG_CATEGORYNUMS,
+        "name": "交易公告",          # 保留 (向后兼容, 详见 bid_type)
+        "bid_type": "招标公告",      # 显式标准 bid_type (避免被 normalize_bid_type 收敛为 "其他公告")
+        "category": "工程类",
+        "notice_nature": "招标公告",
+        "bid_phase": "招标",         # 显式业务阶段 (避免从 "其他公告" 反推错为 "中标")
+    },
+    "cjgs": {
+        "nums": CJGS_CATEGORYNUMS,
+        "name": "成交公示",
+        "bid_type": "候选人公示",    # 成交公示通常是中标候选人公示
+        "category": "工程类",
+        "notice_nature": "中标公示",
+        "bid_phase": "中标",
+    },
 }
 
 
@@ -86,8 +100,10 @@ class JiangxiSpider(BaseSpider):
         """通过 POST API 获取数据（每页 10 条）"""
         sub_code = kwargs.get("sub_code", "jygg")
         page_size = kwargs.get("page_size", 10)
-        start_date = kwargs.get("start_date", "2026-01-01")
-        end_date = kwargs.get("end_date", "2026-12-31")
+        # 关键修复: start_date/end_date 为 None/空时不要传 time 字段
+        # (API 在 startTime/endTime 为空字符串时返回 0 条, time=[] 则不限日期)
+        start_date = kwargs.get("start_date") or None
+        end_date = kwargs.get("end_date") or None
         categorynums = SUBCATEGORY_MAP[sub_code]["nums"]
 
         param = {
@@ -100,11 +116,13 @@ class JiangxiSpider(BaseSpider):
             "sort": '{"webdate":"0","id":"0"}',
             "ssort": "", "cl": 500, "terminal": "",
             "condition": [],
-            "time": [{
-                "fieldName": "webdate",
-                "startTime": f"{start_date} 00:00:00",
-                "endTime": f"{end_date} 23:59:59"
-            }],
+            "time": [
+                {
+                    "fieldName": "webdate",
+                    "startTime": f"{start_date} 00:00:00",
+                    "endTime": f"{end_date} 23:59:59"
+                }
+            ] if (start_date and end_date) else [],
             "highlights": "",
             "unionCondition": [{
                 "fieldName": "categorynum",
@@ -625,6 +643,19 @@ class JiangxiSpider(BaseSpider):
         if not m:
             # 通用: "四、提交响应文件截止时间、磋商时间和地点" 后面日期
             m = re.search(r"[四五六七八九十]、[、\s]*提交(?:\s*响应\s*文件)?\s*截止时间[、，\s\S]{0,30}?([12]\d{3}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*\d{1,2}\s*点\s*\d{1,2}\s*分?)", plain)
+        if not m:
+            # 通用: "[小节]、开启 2026年X月X日 HH点MM分" 格式 (无"时间"二字, 实际项目常见)
+            # 例: "五、开启 2026年07月03日 09点00分"
+            m = re.search(
+                r"[一二三四五六七八九十]+、[\s\u3000]*开启[\s\u3000]+([12]\d{3}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*\d{1,2}\s*点\s*\d{1,2}\s*分?)",
+                plain,
+            )
+        if not m:
+            # 兜底: "开启 2026年X月X日" 不带"时间"、不带小节号, 紧跟的时间
+            m = re.search(
+                r"开启[\s\u3000]+([12]\d{3}\s*年\s*\d{1,2}\s*月\s*\d{1,2}\s*日\s*\d{1,2}\s*点\s*\d{1,2}\s*分?)",
+                plain,
+            )
         if m and "open_bid_time" not in result: result["open_bid_time"] = m.group(1).strip()[:50]
         # 招标方式: 内容兜底提取 (在 "1.招标方式：xxx" / "招标方式：xxx" 段落里)
         # 当 API list 返回的 zhaobiaofangshi 不在 A-G 时, 用正文兜底
@@ -950,9 +981,10 @@ class JiangxiSpider(BaseSpider):
             "title": title,
             "url": item.get("url") or "",
             "source": self.SOURCE,
-            "bid_type": cfg["name"],  # 公告类型 (如 交易公告/成交公示)
+            "bid_type": cfg.get("bid_type", cfg["name"]),  # 优先用标准 bid_type, 避免被 normalize_bid_type 收敛
             "category": cfg.get("category", "工程类"),  # 采购分类
             "notice_nature": cfg["notice_nature"],
+            "bid_phase": cfg.get("bid_phase"),  # 显式设置业务阶段, 避免 infer_bid_phase_from_bid_type 错推
             "content": content_html,
             "province": "江西省",
             "city": item.get("xiaquname"),

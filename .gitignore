@@ -125,3 +125,6 @@ raw/
 .cache/
 .pytest_cache/
 .ruff_cache/
+
+!reclassify_jiangxi_bid_phase.py
+!backfill_jiangxi_open_bid_time.py
