@@ -2,8 +2,9 @@ import sys
 import argparse
 from loguru import logger
 from bid_collector.config import LOG_FILE, SCHEDULE_INTERVAL_HOURS
-from bid_collector.db.mysql_helper import init_database, db_manager
+from bid_collector.db.mysql_helper import init_database, db_manager, verify_database_connection
 from bid_collector.spiders.ccgp_spider import CcgpSpider
+from bid_collector.spiders.ccgp_zcfg_spider import CcgpZcfgSpider
 from bid_collector.spiders.ggzy_spider import GgzySpider
 from bid_collector.spiders.lanzhou_spider import LanzhouSpider
 from bid_collector.spiders.jiangxi_spider import JiangxiSpider
@@ -30,6 +31,7 @@ def setup_logging():
 
 SPIDERS = {
     "ccgp": CcgpSpider,
+    "ccgp_zcfg": CcgpZcfgSpider,
     "ggzy": GgzySpider,
     "lanzhou": LanzhouSpider,
     "jiangxi": JiangxiSpider,
@@ -88,13 +90,19 @@ def main():
         type=str,
         default=None,
         choices=list(SPIDERS.keys()),
-        help="指定采集器 (ccgp/ggzy/lanzhou/jiangxi/qhggzy), 不指定则运行全部",
+        help="指定采集器 (ccgp/ccgp_zcfg/ggzy/lanzhou/jiangxi/qhggzy), 不指定则运行全部",
     )
     parser.add_argument(
         "--pages",
         type=int,
         default=5,
         help="每个采集器采集的最大页数 (默认5)",
+    )
+    parser.add_argument(
+        "--columns",
+        type=str,
+        default=None,
+        help="ccgp_zcfg 专用: 指定栏目(逗号分隔), 如 zcgnl,jnhb; 不指定则采集全部栏目",
     )
     parser.add_argument(
         "--schedule",
@@ -126,7 +134,10 @@ def main():
     if args.schedule:
         run_scheduled()
     elif args.spider:
-        run_spider(args.spider, max_pages=args.pages)
+        kwargs = {}
+        if args.columns:
+            kwargs["columns"] = args.columns
+        run_spider(args.spider, max_pages=args.pages, **kwargs)
     else:
         run_all(max_pages=args.pages)
 
