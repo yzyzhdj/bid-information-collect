@@ -117,6 +117,68 @@ def _extract_project_number_from_title(title):
     return None
 
 
+# 机构后缀 (按长度降序, 优先匹配长后缀如"股份有限公司"而非"公司")
+_ORG_SUFFIXES = [
+    "股份有限公司", "有限责任公司", "有限公司", "公司",
+    "分公司", "分行", "支行", "分院",
+    "管理局", "管理处", "研究院", "研究所", "设计院",
+    "职业技术学院", "职业学院", "幼儿园",
+    "大学", "学院", "学校", "中学", "小学",
+    "医院", "中心", "集团", "银行", "联社", "村委会",
+    "镇政府", "乡政府", "县政府", "区政府", "市政府",
+    "监狱", "分局",
+    "局", "处", "站", "院", "队", "村", "镇", "县", "区",
+]
+# 后缀后面如果是这些字符开头, 说明机构名还没结束 (如"集团股份...")
+_ORG_CONTINUE_CHARS = frozenset("股份有限集团分")
+
+# 单字短后缀需要 lookbehind 约束, 防止误匹配普通词语
+# 例: "处" 误匹配 "五处房产" (前面是数字"五")
+# 例: "村" 误匹配 "三村五里" (前面是数字)
+_SHORT_SUFFIXES = frozenset(["局", "处", "站", "院", "队", "村", "镇", "县", "区"])
+
+
+def _extract_buyer_from_title(title):
+    """从标题中提取采购单位 (兜底逻辑).
+
+    适用于企业自主招标等正文无标准字段的场景.
+    标题格式通常为 "机构名称 + 项目描述 + 公告类型".
+
+    策略: 在标题中找所有以机构后缀结尾的子串,
+    排除后缀后紧跟机构续接字符的情况 (如"集团股份"),
+    取最长的有效匹配作为采购单位.
+    短后缀 (处/局/站/院/队/村/镇/县/区) 增加约束:
+      - 前一个字符不能是数字/中文数字 (排除"五处"/"三村")
+    """
+    if not title:
+        return None
+    best = None
+    for suffix in _ORG_SUFFIXES:
+        # 短后缀: "处/局/站/院/队/村/镇/县/区" 前面不能是数字/中文数字
+        # 例: 排除 "五处房产" (五处), "三局公司" (三局)
+        # 注意: lookbehind 必须放在"处"前, 而不是字符类前!
+        # 错误写法: (?<!X)[\u4e00-\u9fa5]+?处  → lookbehind 检查字符类起点
+        # 正确写法: [\u4e00-\u9fa5]+?(?<!X)处  → lookbehind 检查"处"的前一个字符
+        if suffix in _SHORT_SUFFIXES:
+            pattern = (
+                r"[\u4e00-\u9fa5（）()]{1,50}?"
+                + r"(?<![一二三四五六七八九十\d])"
+                + re.escape(suffix)
+            )
+        else:
+            pattern = r"[\u4e00-\u9fa5（）()]{1,50}?" + re.escape(suffix)
+        for m in re.finditer(pattern, title):
+            end = m.end()
+            # 后缀后紧跟机构续接字符 → 机构名尚未结束, 跳过
+            if end < len(title) and title[end] in _ORG_CONTINUE_CHARS:
+                continue
+            candidate = m.group()
+            if len(candidate) >= 2:
+                if not best or len(candidate) > len(best):
+                    best = candidate
+    return best
+
+
 # ============================================================
 # 行业分类 (industry) - 关键词自动分类
 # ============================================================
@@ -599,7 +661,9 @@ class BaseSpider(ABC):
         # - notice_nature 固定为 4 个值之一 (正常公告/变更公告/澄清公告/更正公告)
         try:
             from bid_collector.spiders.bid_type_helper import set_bid_type_category
-            set_bid_type_category(bid_data)
+            # 传入 spider 已显式设置的 bid_phase, 避免从 bid_type 反向推断覆盖
+            # (符合项目约束: bid_phase 需由爬虫显式设置)
+            set_bid_type_category(bid_data, bid_phase=bid_data.get("bid_phase"))
         except Exception as e:
             logger.debug(f"[{self.name}] 标准化 bid_type/category/notice_nature 失败: {e}")
 
@@ -644,6 +708,20 @@ class BaseSpider(ABC):
                     )
         except Exception as e:
             logger.debug(f"[{self.name}] 项目编号兜底失败 (忽略): {e}")
+
+        # 兜底: 采购单位 (buyer) 从标题提取
+        # 适用于企业自主招标等正文无"招标人:"标准字段的场景
+        try:
+            if not bid_data.get("buyer"):
+                title_text = bid_data.get("title", "") or ""
+                by = _extract_buyer_from_title(title_text)
+                if by:
+                    bid_data["buyer"] = by[:200]
+                    logger.debug(
+                        f"[{self.name}] 采购单位兜底=标题: {by!r} (项目: {title[:30]})"
+                    )
+        except Exception as e:
+            logger.debug(f"[{self.name}] 采购单位兜底失败 (忽略): {e}")
 
         # 兜底: 行业分类 (industry) 根据 title + content 关键词自动分类
         # 适用于所有爬虫, 保证 industry 字段填充率

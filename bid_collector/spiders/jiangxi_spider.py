@@ -390,11 +390,12 @@ class JiangxiSpider(BaseSpider):
             is_label_seg = (
                 "采购人信息" in seg or "采购人 信息" in seg or
                 "招标人信息" in seg or "招标人 信息" in seg or
-                re.match(r"^[\d]+\.\s*(?:采购人|招标人)", seg.strip()) or
-                re.match(r"^(?:采购人|招标人)\s*名\s*称[：:]", seg.strip())
+                "建设单位信息" in seg or "项目业主信息" in seg or
+                re.match(r"^[\d]+\.\s*(?:采购人|招标人|建设单位|项目业主|业主单位|发包人|发包方|建设方|项目法人|委托方)", seg.strip()) or
+                re.match(r"^(?:采购人|招标人|建设单位|项目业主|业主单位|发包人|发包方|建设方|项目法人|委托方)\s*名\s*称[：:]", seg.strip())
             )
             if is_label_seg:
-                m = re.search(r"(?:采购人|招标人)(?:\s*信息)?\s*名\s*称[：:]\s*(.{2,200}?)$", seg)
+                m = re.search(r"(?:采购人|招标人|建设单位|项目业主|业主单位|发包人|发包方|建设方|项目法人|委托方)(?:\s*信息)?\s*名\s*称[：:]\s*(.{2,200}?)$", seg)
                 if m:
                     # 强制从第一个 "地址" / "联系方式" / "电话" 等关键词处切分
                     raw = m.group(1).strip()
@@ -429,11 +430,11 @@ class JiangxiSpider(BaseSpider):
                             buyer_idx = i
                 if buyer_idx >= 0:
                     break  # 成功才退出
-        # 备选: 用"采购人 名称：xxx"或"采购人：xxx" / "招标人 名称：xxx"或"招标人：xxx"
+        # 备选: 用"采购人 名称：xxx"或"采购人：xxx" / "招标人 名称：xxx"或"招标人：xxx" / "建设单位：xxx" / "项目业主：xxx"
         if "buyer" not in result:
             for i, seg in enumerate(segments):
-                if re.search(r"(?:采购人|招标人)\s*名\s*称[：:]", seg):
-                    m = re.search(r"(?:采购人|招标人)\s*名\s*称[：:]\s*(.{2,200}?)(?:\s{2,}|$)", seg)
+                if re.search(r"(?:采购人|招标人|建设单位|项目业主|业主单位|发包人|发包方|建设方|项目法人|委托方)\s*名\s*称[：:]", seg):
+                    m = re.search(r"(?:采购人|招标人|建设单位|项目业主|业主单位|发包人|发包方|建设方|项目法人|委托方)\s*名\s*称[：:]\s*(.{2,200}?)(?:\s{2,}|$)", seg)
                     if m:
                         result["buyer"] = m.group(1).strip()[:200]
                         buyer_idx = i
@@ -486,6 +487,43 @@ class JiangxiSpider(BaseSpider):
                     v = m3.group(1).strip()
                     v = re.split(r"\d+\.\s|项目联系人|代理机构|监督|联\s*系\s*电\s*话|电\s*话|邮\s*编|邮\s*箱", v)[0].strip()
                     if v: result["buyer_contact"] = v[:200]
+
+        # 兜底: 通配 "建设单位：xxx" / "项目业主为xxx" / "发包人：xxx" 等格式
+        if "buyer" not in result:
+            full_text = "\n".join(segments)
+            for pat in [
+                r"(?:建设单位|项目业主|业主单位|发包人|发包方|建设方|项目法人|委托方)[：:]\s*([^\s,，。；;\n]{2,80}?)(?=\s*(?:经办人|联系人|联系电话|办公电话|地址|联系方式|代理机构|$))",
+                r"项目业主为\s*([^\s,，。；;\n]{2,80})",
+            ]:
+                m = re.search(pat, full_text)
+                if m:
+                    result["buyer"] = m.group(1).strip()[:200]
+                    break
+
+        # 兜底: 产权交易/资产租赁类公告 (无"采购人/招标人"标签, 但有"交易方式/受让方/出让人")
+        # 策略: 从"项目名称"或表格"出让人/转让方/出让方"提取 buyer
+        if "buyer" not in result:
+            full_text = "\n".join(segments)
+            is_property_trade = any(
+                kw in full_text
+                for kw in ("交易方式", "受让方", "出让人", "转让方", "出让方", "交易标的")
+            )
+            if is_property_trade:
+                # 1) 优先表格字段 (出让人/转让方/出让方)
+                table_buyer = table_fields.get("buyer")
+                if table_buyer:
+                    result["buyer"] = table_buyer[:200]
+                # 2) 兜底: 用"项目名称"作为 buyer (常见格式: "xx房产五年租赁使用权")
+                if not result.get("buyer"):
+                    m = re.search(r"项目名\s*称[：:]\s*([^\n]{4,200})", full_text)
+                    if m:
+                        # 截到 "交易方式" 等关键词
+                        name = re.split(
+                            r"交易方式|受让方|出让人|转让方|出让方|交易标的|标的名称|项目编号",
+                            m.group(1)
+                        )[0].strip()
+                        if name and len(name) >= 4:
+                            result["buyer"] = name[:200]
 
         # 代理机构（采购代理机构 / 招标代理机构）
         agent_idx = -1

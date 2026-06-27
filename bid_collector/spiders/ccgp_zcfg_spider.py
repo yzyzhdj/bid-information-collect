@@ -14,15 +14,19 @@
   # 指定页数
   python -m bid_collector.main --spider ccgp_zcfg --pages 10
 
-文章存入 bid_info 表，source='中国政府采购网-政策法规'，
-bid_phase=None（不出现在招标/中标 tab），通过 source 筛选。
+文章存入 bid_news 表（独立于 bid_info），source='中国政府采购网-政策法规'，
+通过 url_hash 去重。
 """
 
+import hashlib
+import os
 import re
 from datetime import datetime
 from bs4 import BeautifulSoup
 from loguru import logger
 from bid_collector.spiders.base import BaseSpider, clean_content
+from bid_collector.db.mysql_helper import db_manager
+from bid_collector.config import ATTACHMENT_EXTENSIONS
 
 
 class CcgpZcfgSpider(BaseSpider):
@@ -67,6 +71,132 @@ class CcgpZcfgSpider(BaseSpider):
         self._current_column = None
 
     # ------------------------------------------------------------------
+    # 重写 save_bid: 存入 bid_news 表 (而非 bid_info)
+    # ------------------------------------------------------------------
+
+    def save_bid(self, bid_data):
+        """将政策法规文章存入 bid_news 表 (而非 bid_info)。
+
+        字段映射:
+            bid_data["title"]           -> bid_news.title
+            bid_data["url"]             -> bid_news.url
+            bid_data["publish_date"]    -> bid_news.publish_date
+            bid_data["project_number"]  -> bid_news.doc_number (发文字号)
+            bid_data["buyer"]           -> bid_news.issuing_authority (发布机关)
+            bid_data["content"]         -> bid_news.content
+            self.SOURCE                 -> bid_news.source
+            self._current_column        -> bid_news.column_key / column_name
+        """
+        import hashlib
+        from bid_collector.spiders.base import _decode_html_entities, _strip_junk_meta, has_html_in_title, clean_title
+
+        url = bid_data.get("url", "")
+        if not url:
+            logger.warning(f"[{self.name}] URL 为空, 跳过")
+            return False
+
+        url_hash = hashlib.sha256(url.encode("utf-8")).hexdigest()
+
+        # 去重: 检查 bid_news 是否已存在 (URL 或发文字号)
+        doc_number = bid_data.get("project_number")
+        existing = db_manager.query_one(
+            "SELECT id FROM bid_news WHERE url_hash = %s", (url_hash,)
+        )
+        if existing:
+            logger.debug(f"[{self.name}] 跳过已存在(URL): {bid_data.get('title', '')[:30]}")
+            return False
+        if doc_number:
+            existing_by_doc = db_manager.query_one(
+                "SELECT id FROM bid_news WHERE doc_number = %s", (doc_number,)
+            )
+            if existing_by_doc:
+                logger.debug(f"[{self.name}] 跳过已存在(发文字号): {bid_data.get('title', '')[:30]}")
+                return False
+
+        # 清理标题
+        title = bid_data.get("title", "")
+        if has_html_in_title(title):
+            cleaned = clean_title(title)
+            if cleaned and 4 <= len(cleaned) <= 500:
+                title = cleaned
+                bid_data["title"] = title
+
+        # 清理正文 HTML 实体
+        content = bid_data.get("content", "")
+        if content:
+            content = _decode_html_entities(content)
+            content = _strip_junk_meta(content)
+
+        # 栏目信息
+        column_key = self._current_column
+        column_name = self.COLUMNS.get(column_key, "")
+
+        # 构造插入参数
+        sql = (
+            "INSERT INTO bid_news "
+            "(source, column_key, column_name, title, url, publish_date, "
+            "doc_number, content, url_hash) "
+            "VALUES (%(source)s, %(column_key)s, %(column_name)s, %(title)s, "
+            "%(url)s, %(publish_date)s, %(doc_number)s, %(content)s, %(url_hash)s)"
+        )
+        params = {
+            "source": self.SOURCE,
+            "column_key": column_key,
+            "column_name": column_name,
+            "title": title[:500] if title else None,
+            "url": url[:1000],
+            "publish_date": bid_data.get("publish_date"),
+            "doc_number": doc_number,
+            "content": content,
+            "url_hash": url_hash,
+        }
+
+        news_id = db_manager.execute(sql, params)
+
+        # 保存附件到 bid_news_attachment
+        attachments = bid_data.get("attachments", [])
+        if attachments and news_id:
+            self._save_news_attachments(news_id, attachments)
+
+        logger.info(f"[{self.name}] 保存文章: {title[:50]}")
+        return True
+
+    def _save_news_attachments(self, news_id, attachments):
+        """保存附件链接到 bid_news_attachment 表"""
+        saved_count = 0
+        for att in attachments:
+            original_url = att.get("original_url", "") or att.get("url", "")
+            file_name = att.get("file_name", "") or att.get("name", "")
+            if not original_url:
+                continue
+            if not file_name:
+                file_name = original_url.split("/")[-1].split("?")[0] or "link"
+
+            ext = os.path.splitext(file_name)[1].lower()
+            if ext and ext not in ATTACHMENT_EXTENSIONS:
+                continue
+            file_type = ext.lstrip(".") if ext else None
+
+            sql = (
+                "INSERT INTO bid_news_attachment "
+                "(news_id, file_name, file_type, original_url) "
+                "VALUES (%(news_id)s, %(file_name)s, %(file_type)s, %(original_url)s)"
+            )
+            params = {
+                "news_id": news_id,
+                "file_name": file_name[:500],
+                "file_type": file_type,
+                "original_url": original_url[:1000],
+            }
+            try:
+                db_manager.execute(sql, params)
+                saved_count += 1
+            except Exception as e:
+                logger.error(f"[{self.name}] 保存附件记录失败: {file_name}, 错误: {e}")
+        if saved_count:
+            logger.debug(f"[{self.name}] 保存 {saved_count} 个附件链接")
+
+    # ------------------------------------------------------------------
     # 4 个抽象方法实现
     # ------------------------------------------------------------------
 
@@ -82,7 +212,7 @@ class CcgpZcfgSpider(BaseSpider):
         if page == 1:
             url = base_url
         else:
-            url = base_url + f"index_{page - 1}.htm"
+            url = base_url + f"?page={page}"
         return self.request(url)
 
     def fetch_detail(self, url):
@@ -105,9 +235,9 @@ class CcgpZcfgSpider(BaseSpider):
         if not list_items:
             list_items = soup.select("li.vT_z_list_line01")
         if not list_items:
-            # 政策法规栏目可能用其他结构
-            list_items = soup.select("ul li a[href*='/zcfg/']")
-            list_items = [a.parent for a in list_items if a.parent and a.parent.name == "li"]
+            list_items = soup.select("ul.c_list_zcfg li")
+        if not list_items:
+            list_items = soup.select("div.vF_detail_relcontent_lst li")
 
         column_name = self.COLUMNS.get(self._current_column, "")
 
@@ -133,8 +263,8 @@ class CcgpZcfgSpider(BaseSpider):
                         base_url = self.LIST_URLS.get(self._current_column, "")
                         href = base_url + href
 
-                # 只采集 /zcfg/ 路径下的文章
-                if "/zcfg/" not in href:
+                # 排除栏目导航链接（../开头的）
+                if href.startswith("../") and "../tflb/" not in href:
                     continue
 
                 # 提取日期
@@ -308,37 +438,58 @@ class CcgpZcfgSpider(BaseSpider):
     def _extract_attachments(self, soup, page_url):
         """提取附件链接"""
         attachments = []
+        # 解析详情页的基础 URL (用于拼接相对路径的附件)
+        # 详情页 URL 形如: https://www.ccgp.gov.cn/zcfg/mof/202412/t20241202_23762110.htm
+        # 附件实际路径形如: https://www.ccgp.gov.cn/zcfg/mof/202412/W020241202550749289202.pdf
+        from urllib.parse import urljoin
+        base_dir = page_url
+        if base_dir:
+            # 去掉文件名,只保留目录
+            base_dir = base_dir.rsplit("/", 1)[0] + "/"
+
+        def _resolve(href):
+            if not href:
+                return None
+            # 先处理 // 开头的协议相对 URL (例如 //download.ccgp.gov.cn/xxx)
+            if href.startswith("//"):
+                # 直接补 https: 前缀, 避免被拼到 https://www.ccgp.gov.cn 后
+                return "https:" + href
+            if href.startswith("http"):
+                return href
+            if href.startswith("/download.ccgp.gov.cn"):
+                return "https:" + href
+            if href.startswith("/"):
+                return "https://www.ccgp.gov.cn" + href
+            # 相对路径: 优先基于详情页目录拼接
+            if base_dir:
+                return urljoin(base_dir, href)
+            return "https://www.ccgp.gov.cn/" + href
+
         # ccgp.gov.cn 附件通常用 .bizDownload 或直接 a 标签
         for a in soup.select("a.bizDownload"):
             href = a.get("href", "")
-            if not href:
+            resolved = _resolve(href)
+            if not resolved:
                 continue
-            if not href.startswith("http"):
-                if href.startswith("/"):
-                    href = "https://www.ccgp.gov.cn" + href
-                else:
-                    href = "https://www.ccgp.gov.cn/" + href
-            file_name = a.get_text(strip=True) or href.rsplit("/", 1)[-1]
+            file_name = a.get_text(strip=True) or resolved.rsplit("/", 1)[-1]
             attachments.append({
                 "file_name": file_name[:200],
-                "original_url": href,
+                "original_url": resolved,
             })
         # 通用扩展名识别
         ext_pattern = re.compile(r"\.(pdf|docx?|xlsx?|zip|rar|wps)$", re.I)
         for a in soup.select("a[href]"):
             href = a.get("href", "")
             if ext_pattern.search(href):
-                if not href.startswith("http"):
-                    if href.startswith("/"):
-                        href = "https://www.ccgp.gov.cn" + href
-                    else:
-                        href = "https://www.ccgp.gov.cn/" + href
-                file_name = a.get_text(strip=True) or href.rsplit("/", 1)[-1]
+                resolved = _resolve(href)
+                if not resolved:
+                    continue
+                file_name = a.get_text(strip=True) or resolved.rsplit("/", 1)[-1]
                 # 去重
-                if not any(att["original_url"] == href for att in attachments):
+                if not any(att["original_url"] == resolved for att in attachments):
                     attachments.append({
                         "file_name": file_name[:200],
-                        "original_url": href,
+                        "original_url": resolved,
                     })
         return attachments
 

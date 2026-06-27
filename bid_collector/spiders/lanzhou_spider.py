@@ -400,7 +400,7 @@ class LanzhouSpider(BaseSpider):
         if m:
             info["项目编号"] = m.group(1).strip()
 
-        m = re.search(r"(?:招标人|采购人|业主|建设单位)[（(][^)）]*[)）]?[：:]\s*(.+)", text)
+        m = re.search(r"(?:招标人|采购人|业主|建设单位|项目业主|发包人|发包方|建设方|项目法人|委托方)[（(][^)）]*[)）]?[：:]\s*(.+)", text)
         if m:
             info["招标人"] = m.group(1).strip()
 
@@ -609,7 +609,7 @@ class LanzhouSpider(BaseSpider):
         if m:
             info["项目编号"] = m.group(1).strip()
 
-        m = re.search(r"(?:招标人|采购人|业主|建设单位)[：:]\s*(.+?)(?:\n|$)", text)
+        m = re.search(r"(?:招标人|采购人|业主|建设单位|项目业主|发包人|发包方|建设方|项目法人|委托方)[：:]\s*(.+?)(?:\n|$)", text)
         if m:
             info["招标人"] = m.group(1).strip()[:300]
 

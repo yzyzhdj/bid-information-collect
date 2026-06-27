@@ -59,6 +59,16 @@ class SpiderTaskManager:
                 "label": "青海省公共资源交易平台",
                 "description": "采集青海省公共资源交易平台的招标公告和政府采购公告",
             },
+            {
+                "name": "ccgp_zcfg",
+                "label": "中国政府采购网-政策法规",
+                "description": "采集中国政府采购网政策法规栏目文章，按栏目逐栏采集",
+            },
+            {
+                "name": "gansu",
+                "label": "甘肃经济信息网",
+                "description": "采集甘肃经济信息网公开招标、中标公示、竞争性磋商等7个栏目",
+            },
         ]
         for cfg in spider_configs:
             self._tasks[cfg["name"]] = {
@@ -281,11 +291,15 @@ class SpiderTaskManager:
                     return False
                 title = bid_data.get("title", "")[:80]
                 url = bid_data.get("url", "")
-                # 先检查 url_hash 是否已存在
                 url_hash = spider.compute_url_hash(url)
-                existing = db_manager.query_one(
-                    "SELECT id FROM bid_info WHERE url_hash = %s", (url_hash,)
-                )
+                if name == "ccgp_zcfg":
+                    existing = db_manager.query_one(
+                        "SELECT id FROM bid_news WHERE url_hash = %s", (url_hash,)
+                    )
+                else:
+                    existing = db_manager.query_one(
+                        "SELECT id FROM bid_info WHERE url_hash = %s", (url_hash,)
+                    )
                 if existing:
                     skipped[0] += 1
                     self.add_log(name, f"⏭ 跳过(已存在): {title}", "skip",

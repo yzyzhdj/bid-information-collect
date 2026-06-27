@@ -444,6 +444,48 @@ def init_database():
             conn.commit()
             logger.info("数据表 admin_sessions 已就绪")
 
+            # ========== 政策法规文章表 ==========
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS `bid_news` (
+                    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+                    `source` VARCHAR(50) NOT NULL COMMENT '数据来源',
+                    `column_key` VARCHAR(50) DEFAULT NULL COMMENT '栏目key',
+                    `column_name` VARCHAR(100) DEFAULT NULL COMMENT '栏目中文名',
+                    `title` VARCHAR(500) NOT NULL COMMENT '文章标题',
+                    `url` VARCHAR(1000) NOT NULL COMMENT '文章链接',
+                    `publish_date` DATETIME DEFAULT NULL COMMENT '发布日期',
+                    `doc_number` VARCHAR(200) DEFAULT NULL COMMENT '发文字号',
+                    `issuing_authority` VARCHAR(300) DEFAULT NULL COMMENT '发布机关',
+                    `content` LONGTEXT DEFAULT NULL COMMENT '文章正文(清洗后HTML)',
+                    `url_hash` VARCHAR(64) NOT NULL COMMENT 'URL SHA-256 哈希(用于去重)',
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '采集入库时间',
+                    `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+                    PRIMARY KEY (`id`),
+                    UNIQUE KEY `uk_url_hash` (`url_hash`),
+                    KEY `idx_source` (`source`),
+                    KEY `idx_column` (`column_key`),
+                    KEY `idx_publish_date` (`publish_date`),
+                    KEY `idx_created_at` (`created_at`)
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                COMMENT='政策法规文章表 - 存储政策法规栏目文章'
+            """)
+            cursor.execute("""
+                CREATE TABLE IF NOT EXISTS `bid_news_attachment` (
+                    `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+                    `news_id` BIGINT UNSIGNED NOT NULL COMMENT '关联 bid_news.id',
+                    `file_name` VARCHAR(500) NOT NULL COMMENT '附件文件名',
+                    `file_type` VARCHAR(50) DEFAULT NULL COMMENT '文件扩展名(pdf/doc/xls/zip/...)',
+                    `original_url` VARCHAR(1000) DEFAULT NULL COMMENT '原始下载链接',
+                    `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+                    PRIMARY KEY (`id`),
+                    KEY `idx_news_id` (`news_id`),
+                    CONSTRAINT `fk_bid_news_att_news_id` FOREIGN KEY (`news_id`) REFERENCES `bid_news` (`id`) ON DELETE CASCADE
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                COMMENT='政策法规文章附件表'
+            """)
+            conn.commit()
+            logger.info("数据表 bid_news, bid_news_attachment 已就绪")
+
             # 补齐 winner/buyer_address/agent_address/max_price/industry/buyer_type/doc_get_time 等字段
             migrate_report = migrate_bid_info_columns()
             if migrate_report.get("added"):

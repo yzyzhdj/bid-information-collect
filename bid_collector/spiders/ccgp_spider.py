@@ -253,7 +253,7 @@ class CcgpSpider(BaseSpider):
             text = BeautifulSoup(text, "lxml").get_text(separator="\n")
 
         if not result.get("buyer"):
-            m = re.search(r"(?:采购单位|采购人|招标人)[名称]*[：:]\s*([^\s,，。；;\n]+)", text)
+            m = re.search(r"(?:采购单位|采购人|招标人|建设单位|项目业主|业主单位|发包人|发包方|建设方|项目法人|委托方)[名称]*[：:]\s*([^\s,，。；;\n]+)", text)
             if m:
                 result["buyer"] = m.group(1).strip()
 

@@ -1,7 +1,7 @@
 import time
 from flask import Flask, jsonify, request, render_template, send_from_directory
 from flask_cors import CORS
-from bid_collector.db.mysql_helper import db_manager, init_database
+from bid_collector.db.mysql_helper import db_manager, init_database, verify_database_connection
 from bid_collector.config import ATTACHMENT_DIR
 from bid_collector.utils.regions import PROVINCES, CITIES
 from bid_collector.web.api_v1 import api_v1
@@ -49,7 +49,7 @@ CORS(app, resources={
 @app.after_request
 def add_no_cache_headers(response):
     """防止浏览器缓存 admin.html (修复按钮点击不响应问题)."""
-    if request.path.endswith("admin.html") or "/admin" in request.path:
+    if request.path.endswith("admin.html") or "/admin" in request.path or "/api/news" in request.path:
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
         response.headers["Expires"] = "0"
@@ -395,6 +395,167 @@ def get_stats():
 
 def create_app():
     return app
+
+
+@app.route("/api/news", methods=["GET"])
+def list_news():
+    try:
+        page = request.args.get("page", 1, type=int)
+        page_size = request.args.get("page_size", 20, type=int)
+        keyword = request.args.get("keyword", "").strip()
+        column_key = request.args.get("column_key", "").strip()
+        source = request.args.get("source", "").strip()
+        sort_by = request.args.get("sort_by", "publish_date")
+        sort_order = request.args.get("sort_order", "desc")
+
+        if page < 1:
+            page = 1
+        if page_size < 1 or page_size > 100:
+            page_size = 20
+
+        allowed_sorts = {"publish_date", "created_at", "id"}
+        if sort_by not in allowed_sorts:
+            sort_by = "publish_date"
+        if sort_order not in ("asc", "desc"):
+            sort_order = "desc"
+
+        conditions = []
+        params = []
+
+        if keyword:
+            conditions.append("(n.title LIKE %s OR n.doc_number LIKE %s)")
+            kw = f"%{keyword}%"
+            params.extend([kw, kw])
+
+        if column_key:
+            conditions.append("n.column_key = %s")
+            params.append(column_key)
+
+        if source:
+            conditions.append("n.source = %s")
+            params.append(source)
+
+        where_clause = ""
+        if conditions:
+            where_clause = "WHERE " + " AND ".join(conditions)
+
+        count_sql = f"SELECT COUNT(*) as total FROM bid_news n {where_clause}"
+        count_result = db_manager.query_one(count_sql, tuple(params) if params else None)
+        total = count_result["total"] if count_result else 0
+
+        offset = (page - 1) * page_size
+        data_sql = f"""
+            SELECT n.id, n.source, n.column_key, n.column_name, n.title, n.url,
+                   n.publish_date, n.doc_number, n.created_at
+            FROM bid_news n
+            {where_clause}
+            ORDER BY n.{sort_by} {sort_order}
+            LIMIT %s OFFSET %s
+        """
+        data_params = list(params) + [page_size, offset]
+        rows = db_manager.query_all(data_sql, tuple(data_params))
+
+        for row in rows:
+            for key, value in row.items():
+                if hasattr(value, "isoformat"):
+                    row[key] = value.isoformat()
+
+        total_pages = (total + page_size - 1) // page_size
+
+        return jsonify({
+            "code": 0,
+            "data": {
+                "items": rows,
+                "total": total,
+                "page": page,
+                "page_size": page_size,
+                "total_pages": total_pages,
+            },
+        })
+    except Exception as e:
+        logger.error(f"list_news错误: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@app.route("/api/news/<int:news_id>", methods=["GET"])
+def get_news_detail(news_id):
+    try:
+        row = db_manager.query_one("SELECT * FROM bid_news WHERE id = %s", (news_id,))
+        if not row:
+            return jsonify({"code": 1, "message": "未找到该记录"}), 404
+
+        for key, value in row.items():
+            if hasattr(value, "isoformat"):
+                row[key] = value.isoformat()
+
+        row.pop('url_hash', None)
+        row.pop('issuing_authority', None)
+
+        attachments = db_manager.query_all(
+            "SELECT id, file_name, original_url, file_type FROM bid_news_attachment WHERE news_id = %s ORDER BY id",
+            (news_id,),
+        )
+        for att in attachments:
+            for key, value in att.items():
+                if hasattr(value, "isoformat"):
+                    att[key] = value.isoformat()
+        row["attachments"] = attachments
+
+        return jsonify({"code": 0, "data": row})
+    except Exception as e:
+        logger.error(f"get_news_detail错误: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@app.route("/api/news/columns", methods=["GET"])
+def get_news_columns():
+    try:
+        rows = db_manager.query_all(
+            "SELECT column_key, column_name, COUNT(*) as cnt FROM bid_news GROUP BY column_key, column_name ORDER BY cnt DESC"
+        )
+        return jsonify({
+            "code": 0,
+            "data": [{"column_key": r["column_key"], "column_name": r["column_name"], "count": r["cnt"]} for r in rows],
+        })
+    except Exception as e:
+        logger.error(f"get_news_columns错误: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@app.route("/api/news/stats", methods=["GET"])
+def get_news_stats():
+    try:
+        total = db_manager.query_one("SELECT COUNT(*) as cnt FROM bid_news")["cnt"]
+        today = db_manager.query_one(
+            "SELECT COUNT(*) as cnt FROM bid_news WHERE DATE(publish_date) = CURDATE()"
+        )["cnt"]
+        by_column = db_manager.query_all(
+            "SELECT column_key, column_name, COUNT(*) as cnt FROM bid_news GROUP BY column_key, column_name ORDER BY cnt DESC"
+        )
+        by_source = db_manager.query_all(
+            "SELECT source, COUNT(*) as cnt FROM bid_news GROUP BY source ORDER BY cnt DESC"
+        )
+
+        return jsonify({
+            "code": 0,
+            "data": {
+                "total": total,
+                "today": today,
+                "by_column": by_column,
+                "by_source": by_source,
+            },
+        })
+    except Exception as e:
+        logger.error(f"get_news_stats错误: {e}")
+        import traceback
+        logger.error(traceback.format_exc())
+        return jsonify({"code": 1, "message": str(e)}), 500
 
 
 @app.route("/api/attachments/<int:att_id>/download", methods=["GET"])

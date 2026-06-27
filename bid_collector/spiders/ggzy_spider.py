@@ -749,7 +749,7 @@ class GgzySpider(BaseSpider):
     def _extract_from_table_data(self, table_data):
         result = {}
 
-        buyer_keys = ["招标人", "采购人", "项目业主", "采购单位", "项目法人单位"]
+        buyer_keys = ["招标人", "采购人", "项目业主", "采购单位", "项目法人单位", "建设单位", "业主单位", "发包人", "发包方", "建设方", "项目法人", "委托方"]
         for key in buyer_keys:
             if key in table_data and not result.get("buyer"):
                 result["buyer"] = table_data[key]
@@ -850,10 +850,10 @@ class GgzySpider(BaseSpider):
 
         if not existing.get("buyer"):
             buyer_patterns = [
-                r"(?:招标人|采购人|项目业主|采购单位)[名称]*[：:]\s*([^\s,，。；;\n]+)",
+                r"(?:招标人|采购人|项目业主|采购单位|建设单位|业主单位|发包人|发包方|建设方|项目法人|委托方)[名称]*[：:]\s*([^\s,，。；;\n]+)",
                 r"(?:采购人|招标人)信息\s*\n\s*名称\s*[：:]\s*\n?\s*([^\n,，。；;]+)",
-                r"(?:招标人|采购人|项目业主|采购单位)：[\s\n]*([^\n,，。；;]+)",
-                r"(?:招标人|采购人|项目业主|采购单位)\s*\n[\s\n]*([^\n,，。；;]+)",
+                r"(?:招标人|采购人|项目业主|采购单位|建设单位|业主单位|发包人|发包方|建设方|项目法人|委托方)：[\s\n]*([^\n,，。；;]+)",
+                r"(?:招标人|采购人|项目业主|采购单位|建设单位|业主单位|发包人|发包方|建设方|项目法人|委托方)\s*\n[\s\n]*([^\n,，。；;]+)",
             ]
             for pattern in buyer_patterns:
                 m = re.search(pattern, text)

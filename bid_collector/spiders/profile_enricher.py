@@ -82,39 +82,63 @@ def _update_profile(bid_id: int, field: str, text: str):
 
 def _do_enrich(bid_id: int):
     """实际补全逻辑 (在线程中执行)."""
+    logger.debug(f"[DeepSeek] _do_enrich 开始: id={bid_id}")
     try:
         rec = _fetch_record(bid_id)
         if not rec:
+            logger.warning(f"[DeepSeek] 记录不存在, 跳过: id={bid_id}")
             return
 
         # 1. 采购单位概况: 有 buyer 但 buyer_profile 为空
         buyer = (rec.get("buyer") or "").strip()
         buyer_profile = (rec.get("buyer_profile") or "").strip()
         if buyer and not buyer_profile and len(buyer) >= 4:
+            logger.info(f"[DeepSeek] 触发 buyer_profile 补全: id={bid_id} buyer={buyer!r}")
             lock = _get_lock(f"buyer::{buyer}")
             with lock:
-                profile = enrich_buyer(buyer)
-                if profile:
-                    _update_profile(bid_id, "buyer_profile", profile)
-                else:
-                    logger.debug(f"[DeepSeek] ID={bid_id} buyer={buyer!r} 查无信息")
+                try:
+                    profile = enrich_buyer(buyer)
+                    if profile:
+                        _update_profile(bid_id, "buyer_profile", profile)
+                        logger.info(f"[DeepSeek] buyer_profile 写入成功: id={bid_id} 长度={len(profile)}")
+                    else:
+                        logger.warning(f"[DeepSeek] buyer_profile 查无信息: id={bid_id} buyer={buyer!r}")
+                except Exception as e:
+                    logger.exception(f"[DeepSeek] buyer_profile 补全异常: id={bid_id} buyer={buyer!r} err={e}")
+        elif buyer and buyer_profile:
+            logger.debug(f"[DeepSeek] buyer_profile 已存在, 跳过: id={bid_id}")
+        elif not buyer:
+            logger.debug(f"[DeepSeek] buyer 为空, 跳过 buyer_profile 补全: id={bid_id}")
 
-        # 2. 中标单位概况: bid_phase='中标' (或兼容旧关键词), 且 winner_profile 为空
+        # 2. 中标单位概况: 已有 winner (说明已确定中标方), 且 winner_profile 为空
+        # 兼容多种场景:
+        #   - 中标公告: bid_phase='中标' (传统)
+        #   - 单一来源采购公告: bid_phase='招标' (招标阶段就确定唯一供应商)
+        #   - 历史数据: bid_phase 未填充, 但 winner 字段已提取
+        # 一旦 winner 有值, 就触发补全
         winner = (rec.get("winner") or "").strip()
         winner_profile = (rec.get("winner_profile") or "").strip()
-        notice_nature = rec.get("notice_nature") or ""
-        bid_type = rec.get("bid_type") or ""
-        bid_phase = rec.get("bid_phase") or ""
-        if is_winner_notice(bid_phase, notice_nature, bid_type) and winner and not winner_profile and len(winner) >= 4:
+        if winner and not winner_profile and len(winner) >= 4:
+            logger.info(f"[DeepSeek] 触发 winner_profile 补全: id={bid_id} winner={winner!r}")
             lock = _get_lock(f"winner::{winner}")
             with lock:
-                profile = enrich_winner(winner)
-                if profile:
-                    _update_profile(bid_id, "winner_profile", profile)
-                else:
-                    logger.debug(f"[DeepSeek] ID={bid_id} winner={winner!r} 查无信息")
+                try:
+                    profile = enrich_winner(winner)
+                    if profile:
+                        _update_profile(bid_id, "winner_profile", profile)
+                        logger.info(f"[DeepSeek] winner_profile 写入成功: id={bid_id} 长度={len(profile)}")
+                    else:
+                        logger.warning(f"[DeepSeek] winner_profile 查无信息: id={bid_id} winner={winner!r}")
+                except Exception as e:
+                    logger.exception(f"[DeepSeek] winner_profile 补全异常: id={bid_id} winner={winner!r} err={e}")
+        elif winner and winner_profile:
+            logger.debug(f"[DeepSeek] winner_profile 已存在, 跳过: id={bid_id}")
+        elif not winner:
+            logger.debug(f"[DeepSeek] winner 为空, 跳过 winner_profile 补全: id={bid_id}")
     except Exception as e:
-        logger.error(f"[DeepSeek] 补全异常 ID={bid_id}: {e}", exc_info=True)
+        logger.error(f"[DeepSeek] _do_enrich 顶层异常: id={bid_id} err={e}", exc_info=True)
+    finally:
+        logger.debug(f"[DeepSeek] _do_enrich 结束: id={bid_id}")
 
 
 def enrich_bid_record(bid_id: int, async_mode: bool = True):

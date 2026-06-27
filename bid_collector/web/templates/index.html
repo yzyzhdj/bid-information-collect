@@ -102,6 +102,22 @@
         .loading { text-align: center; padding: 60px; color: #888; font-size: 15px; }
         .empty { text-align: center; padding: 60px; color: #aaa; }
         .empty .icon { font-size: 48px; margin-bottom: 12px; }
+        .tabs-bar { background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+        .tabs-inner { max-width: 1400px; margin: 0 auto; padding: 0 24px; display: flex; gap: 4px; }
+        .tab-btn { padding: 16px 24px; font-size: 15px; font-weight: 500; cursor: pointer; border: none; background: transparent; color: #666; border-bottom: 3px solid transparent; transition: all .2s; }
+        .tab-btn:hover { color: #1a73e8; }
+        .tab-btn.active { color: #1a73e8; border-bottom-color: #1a73e8; }
+        .tab-section { display: none; }
+        .tab-section.active { display: block; }
+        .news-filter-bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; }
+        .news-card { background: #fff; border-radius: 8px; padding: 20px 24px; box-shadow: 0 1px 4px rgba(0,0,0,.08); cursor: pointer; transition: all .2s; border-left: 4px solid #7c3aed; }
+        .news-card:hover { box-shadow: 0 4px 12px rgba(0,0,0,.12); transform: translateY(-1px); }
+        .news-card .news-title { font-size: 16px; font-weight: 600; color: #1a1a1a; margin-bottom: 10px; line-height: 1.5; }
+        .news-card .news-title:hover { color: #7c3aed; }
+        .news-card .news-meta { display: flex; flex-wrap: wrap; gap: 16px; font-size: 13px; color: #888; }
+        .news-card .news-meta span { display: inline-flex; align-items: center; gap: 4px; }
+        .tag-column { background: #f3e8fd; color: #7c3aed; }
+        .tag-doc { background: #e0f2fe; color: #0369a1; }
         @media (max-width: 768px) {
             .filter-bar { flex-direction: column; }
             .filter-group input, .filter-group select { width: 100%; }
@@ -125,7 +141,14 @@
         <div class="stat-card"><div class="label">数据来源</div><div class="value orange" id="statSources">-</div></div>
         <div class="stat-card"><div class="label">公告类型</div><div class="value" id="statTypes">-</div></div>
     </div>
+    <div class="tabs-bar">
+        <div class="tabs-inner">
+            <button class="tab-btn active" onclick="switchTab('bids')">招标信息</button>
+            <button class="tab-btn" onclick="switchTab('news')">政策法规</button>
+        </div>
+    </div>
     <div class="container">
+        <div id="tabBids" class="tab-section active">
         <div class="filter-bar">
             <div class="filter-group"><label>关键词</label><input type="text" id="keyword" placeholder="搜索标题、采购单位、代理机构、地区..." /></div>
             <div class="filter-group"><label>省份</label><select id="province"><option value="">全部省份</option></select></div>
@@ -140,6 +163,18 @@
         </div>
         <div id="bidList" class="bid-list"><div class="loading">加载中...</div></div>
         <div class="pagination" id="pagination"></div>
+        </div>
+        <div id="tabNews" class="tab-section">
+            <div class="filter-bar">
+                <div class="filter-group"><label>关键词</label><input type="text" id="newsKeyword" placeholder="搜索标题、发文字号..." /></div>
+                <div class="filter-group"><label>栏目</label><select id="newsColumn"><option value="">全部栏目</option></select></div>
+                <div class="filter-group"><label>数据来源</label><select id="newsSource"><option value="">全部来源</option></select></div>
+                <button class="btn btn-primary" onclick="doNewsSearch()">搜索</button>
+                <button class="btn btn-reset" onclick="doNewsReset()">重置</button>
+            </div>
+            <div id="newsList" class="bid-list"><div class="loading">加载中...</div></div>
+            <div class="pagination" id="newsPagination"></div>
+        </div>
     </div>
     <div class="modal-overlay" id="modalOverlay" onclick="closeModal(event)">
         <div class="modal" id="modalContent">
@@ -229,8 +264,8 @@
                 totalPages = total_pages;
                 if (!items.length) { listEl.innerHTML = '<div class="empty"><div class="icon">📋</div>暂无数据</div>'; document.getElementById('pagination').innerHTML = ''; return; }
                 listEl.innerHTML = items.map(b => {
-                    const isResult = isWinType(b.bid_type);
-                    const isPlan = b.notice_nature === '招标计划';
+                    const isResult = isWinType(b.bid_type) || !!(b.winner && String(b.winner).trim());
+                const isPlan = b.notice_nature === '招标计划';
                     const cardStyle = isResult ? 'border-left-color: #34a853;' : (isPlan ? 'border-left-color: #fbbc04;' : '');
                     const titlePrefix = isResult ? '🏆 ' : '';
                     const cat = b.category || '';
@@ -327,7 +362,7 @@
                 const r = await fetchJSON('/api/bids/' + id);
                 if (r.code !== 0) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
                 const d = r.data;
-                const isResult = isWinType(d.bid_type);
+                const isResult = isWinType(d.bid_type) || !!(d.winner && String(d.winner).trim());
                 const isPlan = d.notice_nature === '招标计划';
 
                 if (isPlan) {
@@ -822,6 +857,142 @@
             }
         }
         document.getElementById('keyword').addEventListener('keydown', e => { if (e.key === 'Enter') doSearch(); });
+        document.getElementById('newsKeyword').addEventListener('keydown', e => { if (e.key === 'Enter') doNewsSearch(); });
+
+        let currentNewsPage = 1, totalNewsPages = 1;
+        let activeTab = 'bids';
+
+        function switchTab(tab) {
+            activeTab = tab;
+            document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+            document.querySelectorAll('.tab-section').forEach(s => s.classList.remove('active'));
+            if (tab === 'bids') {
+                document.querySelectorAll('.tab-btn')[0].classList.add('active');
+                document.getElementById('tabBids').classList.add('active');
+            } else {
+                document.querySelectorAll('.tab-btn')[1].classList.add('active');
+                document.getElementById('tabNews').classList.add('active');
+                if (currentNewsPage === 1 && totalNewsPages === 1) {
+                    loadNewsColumns();
+                    loadNews(1);
+                }
+            }
+        }
+
+        async function loadNewsColumns() {
+            try {
+                const r = await fetchJSON('/api/news/columns');
+                if (r.code !== 0) return;
+                const sel = document.getElementById('newsColumn');
+                sel.innerHTML = '<option value="">全部栏目</option>';
+                r.data.forEach(c => {
+                    const o = document.createElement('option');
+                    o.value = c.column_key;
+                    o.textContent = c.column_name + ' (' + c.count + ')';
+                    sel.appendChild(o);
+                });
+                const srcSel = document.getElementById('newsSource');
+                const sources = [...new Set(r.data.map(() => '中国政府采购网-政策法规'))];
+                srcSel.innerHTML = '<option value="">全部来源</option>';
+                sources.forEach(s => {
+                    const o = document.createElement('option');
+                    o.value = s;
+                    o.textContent = s;
+                    srcSel.appendChild(o);
+                });
+            } catch (e) { console.error(e); }
+        }
+
+        function doNewsSearch() { loadNews(1); }
+        function doNewsReset() {
+            document.getElementById('newsKeyword').value = '';
+            document.getElementById('newsColumn').value = '';
+            document.getElementById('newsSource').value = '';
+            loadNews(1);
+        }
+
+        async function loadNews(page) {
+            currentNewsPage = page || 1;
+            const params = new URLSearchParams({
+                page: currentNewsPage, page_size: 20,
+                keyword: document.getElementById('newsKeyword').value.trim(),
+                column_key: document.getElementById('newsColumn').value,
+                source: document.getElementById('newsSource').value,
+            });
+            const listEl = document.getElementById('newsList');
+            listEl.innerHTML = '<div class="loading">加载中...</div>';
+            try {
+                const r = await fetchJSON('/api/news?' + params.toString());
+                if (r.code !== 0) { listEl.innerHTML = '<div class="empty"><div class="icon">⚠</div>加载失败</div>'; return; }
+                const { items, total, total_pages } = r.data;
+                totalNewsPages = total_pages;
+                if (!items.length) { listEl.innerHTML = '<div class="empty"><div class="icon">📄</div>暂无数据</div>'; document.getElementById('newsPagination').innerHTML = ''; return; }
+                listEl.innerHTML = items.map(n => `
+                    <div class="news-card" onclick="showNewsDetail(${n.id})">
+                        <div class="news-title">${esc(n.title)}</div>
+                        <div class="news-meta">
+                            <span class="tag tag-column">${esc(n.column_name || '')}</span>
+                            ${n.doc_number ? `<span class="tag tag-doc">${esc(n.doc_number)}</span>` : ''}
+                            <span class="tag tag-source">${esc(n.source)}</span>
+                            ${n.publish_date ? `<span>📅 ${fmtDate(n.publish_date)}</span>` : ''}
+                        </div>
+                    </div>
+                `).join('');
+                renderNewsPagination(total, total_pages);
+            } catch (e) { listEl.innerHTML = '<div class="empty"><div class="icon">⚠</div>加载失败</div>'; console.error(e); }
+        }
+
+        function renderNewsPagination(total, tp) {
+            const el = document.getElementById('newsPagination');
+            if (tp <= 1) { el.innerHTML = `<span class="page-info">共 ${total} 条</span>`; return; }
+            let h = `<button ${currentNewsPage<=1?'disabled':''} onclick="loadNews(${currentNewsPage-1})">上一页</button>`;
+            const [s,e] = getPageRange(currentNewsPage, tp);
+            if (s > 1) { h += `<button onclick="loadNews(1)">1</button>`; if (s > 2) h += `<span class="page-info">...</span>`; }
+            for (let i = s; i <= e; i++) h += `<button class="${i===currentNewsPage?'active':''}" onclick="loadNews(${i})">${i}</button>`;
+            if (e < tp) { if (e < tp - 1) h += `<span class="page-info">...</span>`; h += `<button onclick="loadNews(${tp})">${tp}</button>`; }
+            h += `<button ${currentNewsPage>=tp?'disabled':''} onclick="loadNews(${currentNewsPage+1})">下一页</button>`;
+            h += `<span class="page-info">共 ${total} 条</span>`;
+            el.innerHTML = h;
+        }
+
+        async function showNewsDetail(id) {
+            const overlay = document.getElementById('modalOverlay'), body = document.getElementById('modalBody');
+            body.innerHTML = '<div class="loading">加载中...</div>';
+            overlay.classList.add('active');
+            try {
+                const r = await fetchJSON('/api/news/' + id);
+                if (r.code !== 0) { body.innerHTML = '<div class="empty">加载失败</div>'; return; }
+                const d = r.data;
+                let html = `<h2 style="border-bottom:2px solid #7c3aed;padding-bottom:12px;">${esc(d.title)}</h2>
+                <div class="detail-grid">
+                    <div class="detail-item"><div class="dl">数据来源</div><div class="dv">${esc(d.source||'-')}</div></div>
+                    <div class="detail-item"><div class="dl">栏目</div><div class="dv"><span class="tag tag-column">${esc(d.column_name||'-')}</span></div></div>
+                    <div class="detail-item"><div class="dl">发文字号</div><div class="dv">${esc(d.doc_number||'-')}</div></div>
+                    <div class="detail-item"><div class="dl">发布日期</div><div class="dv">${d.publish_date?fmtDate(d.publish_date):'-'}</div></div>
+                    <div class="detail-item"><div class="dl">创建时间</div><div class="dv">${d.created_at?fmtDate(d.created_at):'-'}</div></div>
+                </div>`;
+                if (d.attachments && d.attachments.length) {
+                    html += `<div class="section-title" style="border-bottom-color:#7c3aed;color:#7c3aed;">附件（共 ${d.attachments.length} 个）</div>`;
+                    d.attachments.forEach(att => {
+                        const sizeStr = att.file_size ? (att.file_size > 1048576 ? (att.file_size/1048576).toFixed(1)+'MB' : (att.file_size/1024).toFixed(1)+'KB') : '';
+                        const typeIcon = {'pdf':'📄','doc':'📝','docx':'📝','xls':'📊','xlsx':'📊','zip':'📦','rar':'📦','ppt':'📑','pptx':'📑'}[att.file_type] || '📎';
+                        html += `<div class="attachment-item">
+                            <span class="att-icon">${typeIcon}</span>
+                            <a class="att-link" href="${esc(att.original_url||'#')}" target="_blank" rel="noopener">${esc(att.file_name||att.original_url||'附件')}</a>
+                            ${sizeStr ? `<span class="att-size">${sizeStr}</span>` : ''}
+                            ${att.file_type ? `<span class="att-type">${esc(att.file_type).toUpperCase()}</span>` : ''}
+                            <button class="att-copy" onclick="copyText('${esc(att.original_url || '')}', this)" title="复制链接">📋</button>
+                        </div>`;
+                    });
+                }
+                if (d.content) {
+                    html += `<div class="content-section"><h3 style="color:#7c3aed;">法规内容</h3><div class="content-text">${formatContent(d.content)}</div></div>`;
+                }
+                if (d.url) html += `<a class="btn-link" href="${esc(d.url)}" target="_blank">查看原始链接 →</a>`;
+                body.innerHTML = html;
+            } catch (e) { body.innerHTML = '<div class="empty">加载失败</div>'; console.error(e); }
+        }
+
         loadStats(); loadFilters(); loadRegions(); loadBids(1);
     </script>
 </body>

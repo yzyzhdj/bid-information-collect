@@ -13,7 +13,7 @@ def _ensure_default_admin():
         row = db_manager.query_one("SELECT id FROM admin_users WHERE username = 'admin'")
         if not row:
             db_manager.execute(
-                "INSERT INTO admin_users (username, password_hash, display_name) VALUES (%s, %s, %s)",
+                "INSERT INTO admin_users (username, password_hash, display_name, is_active, created_at, updated_at) VALUES (%s, %s, %s, 1, NOW(), NOW())",
                 ("admin", hash_password("xiujun"), "系统管理员"),
             )
             logger.info("默认管理员账号已创建: admin")
