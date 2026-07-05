@@ -17,7 +17,7 @@ from loguru import logger
 
 from bid_collector.config import (
     PROXY_API_URL, PROXY_TOKEN, PROXY_TYPE,
-    PROXY_POOL_SIZE, PROXY_REFRESH_INTERVAL,
+    PROXY_POOL_SIZE, PROXY_FETCH_COUNT, PROXY_REFRESH_INTERVAL,
     PROXY_ROTATE_STRATEGY, PROXY_TEST_URL,
     PROXY_TIMEOUT,
 )
@@ -81,6 +81,12 @@ class ProxyRotator:
         self._total_requested: int = 0
         self._total_rotated: int = 0
         self._strategy = PROXY_ROTATE_STRATEGY
+        self._fetch_count = PROXY_FETCH_COUNT  # 每次从API拉取的IP数量
+        # 防止 enable() 重复启动初始刷新线程
+        self._refresh_in_progress = threading.Event()
+        # 池空时是否正在异步刷新 (避免多个 get_proxy() 触发多次 API 调用)
+        self._refilling = False
+        self._refill_lock = threading.Lock()
         # 启动后台刷新线程 (无论是否启用都启动, 启用后再实际刷新)
         self._start_refresh_thread()
 
@@ -90,9 +96,20 @@ class ProxyRotator:
             return {"enabled": True, "pool_size": len(self._pool), "msg": "已启用"}
         self._enabled = True
         logger.info("[Proxy] 已启用, 立即触发一次刷新")
-        # 立即异步刷新一次
-        threading.Thread(target=self.refresh, daemon=True).start()
+        # 用 Event 锁防止并发启动多个刷新线程
+        if not self._refresh_in_progress.is_set():
+            self._refresh_in_progress.set()
+            t = threading.Thread(target=self._initial_refresh, daemon=True,
+                                 name="proxy-initial-refresh")
+            t.start()
         return {"enabled": True, "pool_size": len(self._pool), "msg": "已启用并开始刷新"}
+
+    def _initial_refresh(self):
+        """enable() 触发的初始刷新 (独立线程, 避免与定时刷新冲突)"""
+        try:
+            self.refresh()
+        finally:
+            self._refresh_in_progress.clear()
 
     def disable(self):
         self._enabled = False
@@ -105,13 +122,19 @@ class ProxyRotator:
 
     # ---------------- 刷新 IP 池 ----------------
     def refresh(self, force: bool = False) -> Dict:
-        """从 API 拉取一批新IP加入池"""
+        """从 API 拉取新IP加入池.
+
+        策略:
+        - fetch_count >= pool_size: 清空旧池, 填入新IP (整批替换)
+        - fetch_count < pool_size: 追加模式, 不清空旧池, 跳过已存在/冷却中的IP
+        """
         if not self._enabled and not force:
             return {"ok": False, "error": "代理未启用"}
         try:
+            fetch_count = max(1, self._fetch_count)
             params = {
                 "token": PROXY_TOKEN,
-                "limit": str(PROXY_POOL_SIZE),
+                "limit": str(fetch_count),
                 "type": str(PROXY_TYPE),
                 "time": "",
                 "data_format": "json",
@@ -127,21 +150,30 @@ class ProxyRotator:
             items = data.get("data") or []
             added = 0
             with self._pool_lock:
-                # 清空旧池
-                self._pool.clear()
+                # fetch_count >= pool_size 时整批替换 (兼容旧行为)
+                if fetch_count >= PROXY_POOL_SIZE:
+                    self._pool.clear()
+                # 记录池中已有IP, 避免重复添加
+                existing_keys = {f"{p.ip}:{p.port}" for p in self._pool}
+                now = time.time()
                 for it in items:
                     ip = it.get("ip")
                     port = it.get("port")
                     if not ip or not port:
                         continue
+                    key = f"{ip}:{port}"
                     # 跳过冷却中的
-                    if self._cooled.get(f"{ip}:{port}", 0) > time.time():
+                    if self._cooled.get(key, 0) > now:
+                        continue
+                    # 跳过池中已存在的
+                    if key in existing_keys:
                         continue
                     self._pool.append(ProxyInfo(ip, int(port)))
+                    existing_keys.add(key)
                     added += 1
             self._last_refresh_count = added
             self._last_refresh_error = None
-            logger.info(f"[Proxy] 刷新成功, 池大小: {added}")
+            logger.info(f"[Proxy] 刷新成功, 拉取 {len(items)} 个, 新增 {added} 个, 池大小: {len(self._pool)}")
             return {"ok": True, "count": added, "pool_size": len(self._pool)}
         except Exception as e:
             self._last_refresh_error = f"{type(e).__name__}: {e}"
@@ -159,8 +191,12 @@ class ProxyRotator:
     def _refresh_loop(self):
         while not self._refresh_stop.is_set():
             if self._enabled:
-                # 池用完 或 距上次刷新 > 间隔
-                if len(self._pool) < 2 or (time.time() - self._last_refresh) > PROXY_REFRESH_INTERVAL:
+                # 池空 (所有IP不可用) 或 距上次刷新 > 间隔 时刷新
+                # 注意: fetch_count=1 时不等到池空, 只要池不满就追加
+                now = time.time()
+                pool_empty = len(self._pool) == 0
+                interval_expired = (now - self._last_refresh) > PROXY_REFRESH_INTERVAL
+                if pool_empty or interval_expired:
                     self.refresh()
             self._refresh_stop.wait(10)  # 10秒轮询一次
 
@@ -168,6 +204,10 @@ class ProxyRotator:
     def get_proxy(self, force_new: bool = False) -> Optional[ProxyInfo]:
         """获取一个可用代理
         force_new=True: 强制轮换新IP (用于失败重试)
+
+        池空时: 不再同步阻塞刷新, 而是启动一次性后台线程异步刷新,
+        本次 get_proxy 直接返回 None. 这样避免 30 分钟一次的定时采集
+        在池空时所有 spider 线程同步阻塞 10s+ 引发死循环/CPU 100% 问题.
         """
         if not self._enabled:
             return None
@@ -177,11 +217,10 @@ class ProxyRotator:
             self._cooled = {k: v for k, v in self._cooled.items() if v > now}
 
             if not self._pool:
-                # 池空, 触发一次同步刷新
-                self.refresh()
-                if not self._pool:
-                    logger.warning("[Proxy] 池为空, 无法获取代理")
-                    return None
+                # 池空, 触发一次异步刷新 (不阻塞当前请求)
+                self._trigger_async_refill()
+                logger.warning("[Proxy] 池为空, 已触发异步刷新, 本次返回 None")
+                return None
 
             if self._strategy == "per_request":
                 # 每个请求都换: 轮盘式
@@ -202,6 +241,28 @@ class ProxyRotator:
             p.total_used += 1
             self._total_requested += 1
             return p
+
+    def _trigger_async_refill(self):
+        """池空时异步触发一次刷新, 仅一个线程在跑 (避免多线程同时打 API)"""
+        with self._refill_lock:
+            if self._refilling:
+                return  # 已有刷新线程在跑
+            self._refilling = True
+        t = threading.Thread(target=self._async_refill_worker, daemon=True,
+                             name="proxy-async-refill")
+        t.start()
+
+    def _async_refill_worker(self):
+        """异步刷新工作线程, 完成后释放 _refilling 标志"""
+        try:
+            logger.info("[Proxy] 异步刷新开始")
+            self.refresh()
+        except Exception as e:
+            logger.error(f"[Proxy] 异步刷新异常: {type(e).__name__}: {e}")
+        finally:
+            with self._refill_lock:
+                self._refilling = False
+            logger.info("[Proxy] 异步刷新结束")
 
     def mark_success(self, proxy: ProxyInfo):
         if proxy:
@@ -305,6 +366,7 @@ class ProxyRotator:
                 "api_url": PROXY_API_URL,
                 "type": PROXY_TYPE,
                 "pool_size": PROXY_POOL_SIZE,
+                "fetch_count": self._fetch_count,
                 "refresh_interval": PROXY_REFRESH_INTERVAL,
                 "strategy": PROXY_ROTATE_STRATEGY,
                 "timeout": PROXY_TIMEOUT,
@@ -316,6 +378,14 @@ class ProxyRotator:
         if strategy not in ("per_request", "per_page", "per_session"):
             return False
         self._strategy = strategy
+        return True
+
+    def set_fetch_count(self, count: int):
+        """设置每次从API拉取的IP数量 (1-100)"""
+        if not isinstance(count, int) or count < 1:
+            return False
+        self._fetch_count = min(count, 100)
+        logger.info(f"[Proxy] fetch_count 已设置为 {self._fetch_count}")
         return True
 
 

@@ -120,10 +120,47 @@ install_dependencies() {
     pip install --upgrade pip
     
     if [ -f "$REQUIREMENTS_FILE" ]; then
+        # 关键步骤: 安装 greenlet 的预编译版本, 避免从源码编译
+        # 降级策略: 3.2.5 → 3.1.0 → 2.0.2
+        info "安装 greenlet (预编译 wheel 版本)..."
+        pip install --only-binary :all: greenlet==3.2.5
+        
+        if [ $? -ne 0 ]; then
+            warning "greenlet 3.2.5 安装失败, 尝试降级到 3.1.0..."
+            pip install --only-binary :all: greenlet==3.1.0
+            
+            if [ $? -ne 0 ]; then
+                warning "greenlet 3.1.0 安装失败, 尝试降级到 2.0.2..."
+                pip install --only-binary :all: greenlet==2.0.2
+                
+                if [ $? -ne 0 ]; then
+                    error "greenlet 安装失败"
+                    exit 1
+                fi
+                success "greenlet 2.0.2 安装成功"
+            else
+                success "greenlet 3.1.0 安装成功"
+            fi
+        else
+            success "greenlet 3.2.5 安装成功"
+        fi
+        
+        # 安装其他依赖 (复用已安装的 greenlet)
+        info "安装其他依赖..."
         pip install -r "$REQUIREMENTS_FILE"
         if [ $? -ne 0 ]; then
             error "安装依赖失败"
             exit 1
+        fi
+        success "依赖安装完成"
+        
+        # 安装 playwright 浏览器 (广东采集器需要)
+        info "安装 playwright 浏览器..."
+        python -m playwright install chromium
+        if [ $? -ne 0 ]; then
+            warning "playwright 浏览器安装失败，部分采集器可能无法工作"
+        else
+            success "playwright 浏览器安装完成"
         fi
     else
         warning "未找到 requirements.txt，跳过依赖安装"

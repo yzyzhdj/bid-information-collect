@@ -8,6 +8,9 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 
+# Playwright 浏览器 (200MB+, 不应入仓库)
+.playwright-browsers/
+
 # 虚拟环境
 venv/
 .venv/

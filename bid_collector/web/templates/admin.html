@@ -383,7 +383,18 @@
                     </select>
                 </div>
             </div>
-            <p style="font-size:12px;color:#6b7280;">定时任务将按设定间隔自动执行全部采集器，每次默认采集3页。短间隔（≤10分钟）轮询精度为15秒，长间隔为60秒。</p>
+            <p style="font-size:12px;color:#6b7280;">定时任务将按设定间隔自动执行选中的采集器（不勾选则执行全部），每次默认采集3页。短间隔（≤10分钟）轮询精度为15秒，长间隔为60秒。</p>
+            <div class="form-group" style="margin-top:12px;">
+                <label>参与定时采集的采集器</label>
+                <div id="schedulerSpiderList" style="max-height:200px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:8px;padding:8px 12px;background:#fff;">
+                    <span style="color:#9ca3af;font-size:12px;">加载中...</span>
+                </div>
+                <div style="display:flex;gap:8px;margin-top:6px;">
+                    <a href="javascript:void(0)" onclick="schedulerSpiderCheckAll(true)" style="font-size:12px;color:#3b82f6;">全选</a>
+                    <a href="javascript:void(0)" onclick="schedulerSpiderCheckAll(false)" style="font-size:12px;color:#6b7280;">全不选</a>
+                    <span style="font-size:12px;color:#9ca3af;margin-left:auto;">不勾选 = 全部参与</span>
+                </div>
+            </div>
         </div>
         <div class="modal-footer">
             <button class="btn btn-outline" onclick="closeModal('schedulerModal')">取消</button>
@@ -464,6 +475,13 @@
                     <option value="per_page">每页换一次</option>
                     <option value="per_session">失败才换</option>
                 </select>
+                <label style="font-size:12px;color:#6b7280;">每次拉取:</label>
+                <select id="proxyFetchCountSelect" onchange="setProxyFetchCount()" style="padding:4px 8px;border:1px solid #d1d5db;border-radius:4px;font-size:12px;">
+                    <option value="1">1 个 (省IP, 池空才拉)</option>
+                    <option value="5">5 个</option>
+                    <option value="10">10 个</option>
+                    <option value="20">20 个 (批量)</option>
+                </select>
             </div>
 
             <div id="proxySummary" style="display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:12px;">
@@ -491,7 +509,7 @@
 
             <div style="margin-bottom:12px;padding:10px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;font-size:12px;color:#0369a1;">
                 <strong>💡 工作原理：</strong>启用后, 所有采集器（ggzy/ccgp/lanzhou/jiangxi/qhggzy）的 HTTP 请求都会通过代理IP池发出。
-                每隔 <span id="proxyRefreshInt">300</span> 秒自动拉新IP, 池用完自动补充。某个IP连续失败3次自动冷却5分钟。
+                每次拉取 <span id="proxyFetchCountDisp">1</span> 个IP, 池中IP全部用完后才拉取新IP; 或每隔 <span id="proxyRefreshInt">300</span> 秒定时补充。某个IP连续失败3次自动冷却5分钟。
                 <br><strong>注意：</strong>需先在 <a href="http://www.siyetian.com/member/whitelist.html" target="_blank" style="color:#0ea5e9;">siyetian.com/member/whitelist.html</a> 把服务器IP加白名单。
             </div>
 
@@ -891,12 +909,15 @@ function renderTasks(tasks) {
 
 function renderScheduler(sched) {
     const isOn = sched.running;
+    const sel = sched.selected_spiders || [];
+    const allCount = (sched.all_spiders || []).length;
+    const selText = sel.length ? `${sel.length}/${allCount} 个采集器` : `全部 ${allCount} 个采集器`;
     document.getElementById('schedulerPanel').innerHTML = `
         <div class="scheduler-status">
             <div class="scheduler-dot ${isOn ? 'on' : 'off'}"></div>
             <div>
                 <strong style="font-size:14px;">定时采集 ${isOn ? '运行中' : '已停止'}</strong>
-                ${isOn ? `<br><span class="scheduler-info">每 ${sched.interval_minutes} 分钟执行一次 | 下次运行: ${sched.next_run ? sched.next_run.replace('T',' ').substring(0,19) : '-'}</span>` : ''}
+                ${isOn ? `<br><span class="scheduler-info">每 ${sched.interval_minutes} 分钟执行一次 | ${selText} | 下次运行: ${sched.next_run ? sched.next_run.replace('T',' ').substring(0,19) : '-'}</span>` : `<br><span class="scheduler-info">上次配置: ${selText}</span>`}
             </div>
         </div>
     `;
@@ -948,11 +969,44 @@ async function stopTask(name) {
     if (res.code === 0) { loadCollector(); } else { alert(res.message); }
 }
 
-function showStartScheduler() { openModal('schedulerModal'); }
+function showStartScheduler() { openModal('schedulerModal'); loadSchedulerSpiders(); }
+
+async function loadSchedulerSpiders() {
+    const container = document.getElementById('schedulerSpiderList');
+    if (!container) return;
+    container.innerHTML = '<span style="color:#9ca3af;font-size:12px;">加载中...</span>';
+    try {
+        const res = await apiGet('/admin/collector/scheduler/selected');
+        if (res.code !== 0) { container.innerHTML = '<span style="color:#ef4444;font-size:12px;">加载失败</span>'; return; }
+        const all = res.data.all_spiders || [];
+        const selected = new Set(res.data.selected || []);
+        if (!all.length) { container.innerHTML = '<span style="color:#9ca3af;font-size:12px;">无采集器</span>'; return; }
+        container.innerHTML = all.map(s => `
+            <label style="display:flex;align-items:center;gap:6px;padding:4px 0;cursor:pointer;font-size:13px;">
+                <input type="checkbox" value="${s.name}" ${selected.has(s.name) ? 'checked' : ''} style="cursor:pointer;">
+                <span>${s.label}</span>
+            </label>
+        `).join('');
+    } catch (e) {
+        container.innerHTML = '<span style="color:#ef4444;font-size:12px;">加载失败</span>';
+    }
+}
+
+function schedulerSpiderCheckAll(check) {
+    document.querySelectorAll('#schedulerSpiderList input[type=checkbox]').forEach(cb => { cb.checked = check; });
+}
+
+function getSchedulerSelectedSpiders() {
+    return Array.from(document.querySelectorAll('#schedulerSpiderList input[type=checkbox]:checked')).map(cb => cb.value);
+}
+
 async function confirmStartScheduler() {
     const val = parseInt(document.getElementById('scheduleInterval')?.value || 5);
     const unitEl = document.getElementById('scheduleUnit');
     const unit = unitEl ? unitEl.value : 'minutes';  // 缺省按"分钟"处理
+    // 先保存选中的采集器
+    const selected = getSchedulerSelectedSpiders();
+    await apiPost('/admin/collector/scheduler/selected', { spiders: selected });
     closeModal('schedulerModal');
     let body;
     if (unit === 'minutes') {
@@ -1178,6 +1232,24 @@ async function loadProxyStatus() {
         document.getElementById('proxyStatusTag').style.color = enabled ? '#10b981' : '#9ca3af';
         document.getElementById('proxyRefreshInt').textContent = d.config.refresh_interval;
         document.getElementById('proxyStrategySelect').value = d.strategy;
+        // fetch_count 显示
+        const fc = d.config.fetch_count || 1;
+        document.getElementById('proxyFetchCountDisp').textContent = fc;
+        const fcSelect = document.getElementById('proxyFetchCountSelect');
+        if (fcSelect) {
+            // 匹配选项, 没有就新增一个
+            let found = false;
+            for (const opt of fcSelect.options) {
+                if (parseInt(opt.value) === fc) { fcSelect.value = opt.value; found = true; break; }
+            }
+            if (!found) {
+                const opt = document.createElement('option');
+                opt.value = String(fc);
+                opt.textContent = `${fc} 个`;
+                fcSelect.appendChild(opt);
+                fcSelect.value = String(fc);
+            }
+        }
 
         const toggleBtn = document.getElementById('proxyToggleBtn');
         if (enabled) {
@@ -1277,6 +1349,23 @@ async function setProxyStrategy() {
         alert(res.message);
     } catch (e) {
         alert('切换失败: ' + e.message);
+    }
+}
+
+async function setProxyFetchCount() {
+    const count = parseInt(document.getElementById('proxyFetchCountSelect').value);
+    try {
+        const res = await apiPost('/admin/collector/proxy/fetch_count', { count });
+        if (res.code === 0) {
+            document.getElementById('proxyFetchCountDisp').textContent = count;
+            alert(res.message);
+        } else {
+            alert(res.message || '设置失败');
+            await loadProxyStatus();  // 恢复显示
+        }
+    } catch (e) {
+        alert('设置失败: ' + e.message);
+        await loadProxyStatus();
     }
 }
 

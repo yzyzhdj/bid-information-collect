@@ -692,6 +692,30 @@ class QhggzySpider(BaseSpider):
                         result["buyer"] = val[:200]
                     break
 
+        # 兜底: 产权交易/资产租赁类公告 (无"采购人/招标人"标签, 但有"交易方式/受让方/出让人"等)
+        # 青海分类 003 产权交易 / 004 土地及矿权 都可能用到
+        if "buyer" not in result or not result["buyer"]:
+            is_property_trade = any(
+                kw in text
+                for kw in ("交易方式", "受让方", "出让人", "转让方", "出让方", "交易标的", "挂牌价格")
+            )
+            if is_property_trade:
+                # 1) 优先表格字段 (出让人/转让方/出让方)
+                table_buyer = result.get("_table_buyer")
+                if table_buyer:
+                    result["buyer"] = table_buyer[:200]
+                # 2) 兜底: 用"项目名称"作为 buyer (常见格式: "xx房产五年租赁使用权")
+                if not result.get("buyer"):
+                    m = re.search(r"项目名\s*称[：:]\s*([^\n]{4,200})", text)
+                    if m:
+                        # 截到 "交易方式" 等关键词
+                        name = re.split(
+                            r"交易方式|受让方|出让人|转让方|出让方|交易标的|标的名称|挂牌价|项目编号|挂牌起始",
+                            m.group(1)
+                        )[0].strip()
+                        if name and len(name) >= 4:
+                            result["buyer"] = name[:200]
+
         # 6) 采购人联系人/电话
         if not result.get("buyer_contact"):
             buyer_contact_parts = []
@@ -1201,6 +1225,14 @@ class QhggzySpider(BaseSpider):
                 v = re.split(r"[\s,，;；]+", value, maxsplit=1)[0].strip()
                 if v and re.search(r"\d", v):
                     result["budget"] = v[:200]
+            return
+
+        # 3.1) 产权交易/资产租赁: 出让人/转让方/出让方
+        if any(kw in label for kw in ("出让人", "转让方", "出让方", "出让人名称", "转让方名称")):
+            if "buyer" not in result:
+                v = re.split(r"[\s,，;；]+", value, maxsplit=1)[0].strip()
+                if v and v not in ("/", "-", "无") and len(v) >= 2:
+                    result["buyer"] = v[:200]
             return
 
         # 3) 采购方式

@@ -25,6 +25,7 @@ class SpiderTaskManager:
         self._scheduler_thread = None
         self._scheduler_running = False
         self._scheduler_interval_minutes = 240  # 默认 4 小时 = 240 分钟
+        self._scheduler_selected = set()  # 定时采集选中的采集器 (空集=全部)
         self._task_history = []
         self._tasks_lock = threading.Lock()
         self._scheduler_lock = threading.Lock()
@@ -69,6 +70,26 @@ class SpiderTaskManager:
                 "label": "甘肃经济信息网",
                 "description": "采集甘肃经济信息网公开招标、中标公示、竞争性磋商等7个栏目",
             },
+            {
+                "name": "guangdong",
+                "label": "广东省招标投标监管网",
+                "description": "采集广东省招标投标监管网交易公告(工程建设/政府采购/产权交易等)",
+            },
+            {
+                "name": "anhui",
+                "label": "安徽省公共资源交易监管网",
+                "description": "采集安徽省政府采购公告(采购公告/交易结果/合同公告等)",
+            },
+            {
+                "name": "industry_news",
+                "label": "行业新闻采集",
+                "description": "采集行业新闻资讯",
+            },
+            {
+                "name": "fujian",
+                "label": "福建省公共资源交易平台",
+                "description": "采集福建省公共资源交易平台(省级+福州+泉州)工程建设/政府采购公告",
+            },
         ]
         for cfg in spider_configs:
             self._tasks[cfg["name"]] = {
@@ -83,6 +104,8 @@ class SpiderTaskManager:
                 "skipped": 0,
                 "error": None,
                 "thread": None,
+                # 单个 spider 任务超时时间 (分钟), 超过会被强制回收
+                "timeout_minutes": cfg.get("timeout_minutes", 120),
             }
             self._stop_events[cfg["name"]] = threading.Event()
 
@@ -126,14 +149,52 @@ class SpiderTaskManager:
                 "error_location": task.get("error_location"),
             }
 
-    def start_task(self, name, max_pages=5, start_date=None):
+    def start_task(self, name, max_pages=None, start_date=None):
+        """启动单个采集器.
+
+        Args:
+            name: 采集器名称
+            max_pages: 最大页数, None 时由 SPIDER_MAX_PAGES 决定
+            start_date: 起始日期
+
+        互斥逻辑 (防止 30 分钟一次定时任务堆积线程):
+        - 已有任务 running 且线程还活着 + 未超时 → 拒绝启动
+        - 已有任务 running 但线程已死 (异常退出但 status 没重置) → 重置 status 后启动
+        - 已有任务 running 但已超时 → 强制回收 (set stop + 重置 status) 后启动
+        """
         with self._tasks_lock:
             task = self._tasks.get(name)
             if not task:
                 return False, f"未知采集器: {name}"
 
             if task["status"] == "running":
-                return False, f"采集器 {task['label']} 正在运行中"
+                # 1) 检查线程是否还活着
+                t = task.get("thread")
+                thread_alive = t is not None and t.is_alive()
+                # 2) 检查是否超时
+                started_at = task.get("started_at")
+                timeout_min = task.get("timeout_minutes", 120)
+                is_timeout = False
+                if started_at:
+                    elapsed = (datetime.now() - started_at).total_seconds()
+                    is_timeout = elapsed > timeout_min * 60
+                # 3) 死线程 (异常退出但 status 没重置) → 重置
+                if not thread_alive and not is_timeout:
+                    logger.warning(f"[Task] {name} 线程已死但 status=running, 强制重置 (可能上次异常退出)")
+                    task["status"] = "error"
+                    task["error"] = "上次异常退出 (线程已死), 已强制重置"
+                    task["finished_at"] = datetime.now()
+                # 4) 超时 → 强制回收
+                elif is_timeout:
+                    logger.warning(f"[Task] {name} 已运行超过 {timeout_min} 分钟, 强制 set stop + 重置")
+                    self._stop_events[name].set()
+                    task["status"] = "timeout"
+                    task["error"] = f"运行超过 {timeout_min} 分钟未完成, 已强制回收"
+                    task["finished_at"] = datetime.now()
+                    return False, f"采集器 {task['label']} 已超时被强制回收, 请稍后重试"
+                # 5) 线程还活着 + 未超时 → 真正拒绝
+                else:
+                    return False, f"采集器 {task['label']} 正在运行中"
 
             self._stop_events[name].clear()
 
@@ -155,14 +216,70 @@ class SpiderTaskManager:
             thread.start()
             return True, f"采集器 {task['label']} 已启动"
 
-    def start_all(self, max_pages=5, start_date=None):
+    def start_all(self, max_pages=None, start_date=None, spiders=None):
+        """启动多个采集器.
+
+        Args:
+            max_pages: 每个采集器最大页数, None 时由各采集器的 SPIDER_MAX_PAGES 决定
+                       (ccgp/anhui/jiangxi/ggzy/qhgggy 30, 其他 20, guangdong 5)
+            start_date: 起始日期
+            spiders: 指定采集器名称列表, None 或空列表表示全部
+
+        启动前会先调用 cleanup_stuck_tasks() 清理所有卡死/超时的任务,
+        避免 "上轮 30 分钟没跑完, 本轮又被 status=running 拒绝" 的问题.
+        """
+        # 先清理卡死任务 (超时/死线程), 让 start_task 能正常启动
+        cleaned = self.cleanup_stuck_tasks()
+        if cleaned:
+            logger.warning(f"[Task] start_all 前清理了 {len(cleaned)} 个卡死任务: {cleaned}")
+
         results = []
-        for name in self._tasks:
+        targets = list(self._tasks.keys())
+        if spiders:
+            targets = [n for n in targets if n in set(spiders)]
+        for name in targets:
             ok, msg = self.start_task(name, max_pages, start_date)
             results.append({"name": name, "success": ok, "message": msg})
             if ok:
                 time.sleep(0.5)
         return results
+
+    def cleanup_stuck_tasks(self):
+        """清理所有卡死的任务 (线程已死但 status=running, 或已超时)
+
+        返回: 被清理的 spider 名称列表
+        """
+        cleaned = []
+        with self._tasks_lock:
+            for name, task in self._tasks.items():
+                if task["status"] != "running":
+                    continue
+                # 检查线程是否还活着
+                t = task.get("thread")
+                thread_alive = t is not None and t.is_alive()
+                # 检查是否超时
+                started_at = task.get("started_at")
+                timeout_min = task.get("timeout_minutes", 120)
+                is_timeout = False
+                if started_at:
+                    elapsed = (datetime.now() - started_at).total_seconds()
+                    is_timeout = elapsed > timeout_min * 60
+                if not thread_alive:
+                    # 线程已死 (异常退出但 status 没重置)
+                    logger.warning(f"[Task] 清理卡死: {name} 线程已死但 status=running")
+                    task["status"] = "error"
+                    task["error"] = "上次异常退出 (线程已死), 已强制重置"
+                    task["finished_at"] = datetime.now()
+                    cleaned.append(name)
+                elif is_timeout:
+                    # 已超时 → set stop event (让 spider 内部检测到停)
+                    logger.warning(f"[Task] 清理卡死: {name} 已运行超过 {timeout_min} 分钟, set stop")
+                    self._stop_events[name].set()
+                    task["status"] = "timeout"
+                    task["error"] = f"运行超过 {timeout_min} 分钟未完成, 已强制回收"
+                    task["finished_at"] = datetime.now()
+                    cleaned.append(name)
+        return cleaned
 
     def stop_task(self, name):
         with self._tasks_lock:
@@ -187,13 +304,35 @@ class SpiderTaskManager:
             "interval_minutes": self._scheduler_interval_minutes,
             "interval_hours": round(self._scheduler_interval_minutes / 60, 2),
             "next_run": self._get_next_run_time(),
+            "selected_spiders": list(self._scheduler_selected) if self._scheduler_selected else [],
+            "all_spiders": [{"name": t["name"], "label": t["label"]} for t in self._tasks.values()],
         }
 
-    def start_scheduler(self, interval_minutes=240, interval_hours=None):
+    def get_scheduler_selected(self):
+        """返回定时采集选中的采集器名称列表 (空列表=全部)"""
+        return list(self._scheduler_selected) if self._scheduler_selected else []
+
+    def set_scheduler_selected(self, spider_names):
+        """设置定时采集选中的采集器.
+
+        Args:
+            spider_names: 采集器名称列表, 空列表或 None 表示全部
+        """
+        if not spider_names:
+            self._scheduler_selected = set()
+            return True, "已设置为全部采集器"
+        valid = set(self._tasks.keys())
+        selected = set(n for n in spider_names if n in valid)
+        if not selected:
+            return False, "无有效采集器"
+        self._scheduler_selected = selected
+        return True, f"已选择 {len(selected)} 个采集器"
+
+    def start_scheduler(self, interval_minutes=60, interval_hours=None):
         """启动定时任务.
 
         Args:
-            interval_minutes: 间隔分钟数 (推荐)
+            interval_minutes: 间隔分钟数 (推荐, 默认 60 分钟适配高发布量网站)
             interval_hours: 间隔小时数 (兼容旧 API)
         """
         if self._scheduler_running:
@@ -225,7 +364,10 @@ class SpiderTaskManager:
         # 定时任务默认只采集最近 1 天 (避免重复拉历史数据)
         from datetime import timedelta
         default_start = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-        self.start_all(max_pages=3, start_date=default_start)
+        selected = list(self._scheduler_selected) if self._scheduler_selected else None
+        if selected:
+            logger.info(f"定时采集仅运行选中的 {len(selected)} 个采集器: {selected}")
+        self.start_all(max_pages=None, start_date=default_start, spiders=selected)
 
         # 轮询间隔: 短间隔时 (≤10 min) 用 15s, 否则 60s
         poll_sec = 15 if interval <= 10 else 60
@@ -242,13 +384,13 @@ class SpiderTaskManager:
                 next_run_dt = next_run
             if next_run_dt and datetime.now() >= next_run_dt:
                 logger.info("定时任务触发采集")
-                # 每次定时按当前时间动态计算
+                # 每次定时按当前时间动态计算，并使用当前选中的采集器
                 cur_start = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
-                self.start_all(max_pages=3, start_date=cur_start)
-                self._task_history.append({
-                    "triggered_at": datetime.now().isoformat(),
-                    "type": "scheduled",
-                })
+                cur_selected = list(self._scheduler_selected) if self._scheduler_selected else None
+                self.start_all(max_pages=None, start_date=cur_start, spiders=cur_selected)
+                # 不追加占位心跳记录: 每个 spider 跑完后会通过 _task_history.append
+                # 追加带 label/spider/started_at/finished_at/collected/status 的完整记录,
+                # 避免前端渲染成 "0 条 undefined"
 
     def _get_next_run_time(self):
         if not self._scheduler_running:
@@ -261,11 +403,35 @@ class SpiderTaskManager:
         next_time = latest_start + timedelta(minutes=self._scheduler_interval_minutes)
         return next_time.isoformat()
 
+    # 各采集器推荐的 max_pages 配置 (按日发布量与分页大小估算)
+    # 说明:
+    #   - 这是后台定时调用的推荐页数 (与调用方传入的 max_pages 配合使用)
+    #   - 调用方显式传入 max_pages 时, 仍按调用方值 (用户意图优先)
+    #   - 调用方未传 (或传 None) 时, 使用本配置的推荐值
+    #   - 估算公式: 分类数 × 推荐页数 × 每页条数 = 单轮能力
+    #   - 福建 10 组合 × 20 页 × 20 = 4000; 安徽 2 类 × 30 页 × 10 = 600; 等
+    SPIDER_MAX_PAGES = {
+        "ccgp":      50,   # 中国政府采购网  (4 分类 × 50 页 × 20 条 = 4000 条/轮, 覆盖更全)
+        "ccgp_zcfg": 20,   # 中国政府采购网-政策法规 (20+ 栏目, 慢节奏)
+        "ggzy":      30,   # 全国公共资源交易平台 (2 分类 × 30 页, 量大)
+        "lanzhou":   20,   # 兰州市 (9+ 分类, 区域小)
+        "jiangxi":   30,   # 江西省 (多分类, 默认 1 页严重不足, 30 页每页 10 条)
+        "qhggzy":    30,   # 青海省 (2 子分类 × 30 页 × 10 条 = 600 条/轮)
+        "gansu":     20,   # 甘肃 (7 栏目 × 20 页, 日均 50-100)
+        "guangdong": 5,    # 广东 (受 Playwright 会话 5 次 API 限制, 无法提高)
+        "anhui":     30,   # 安徽 (2 类 × 30 页 × 10 条 = 600 条/轮)
+        "fujian":    20,   # 福建 (2 大类 × 5 子类 × 20 页, API 分页限制)
+    }
+
     def _run_spider(self, name, max_pages, start_date=None):
         with self._tasks_lock:
             task = self._tasks.get(name)
             if not task:
                 return
+
+        # 调用方未传 max_pages (None 或 0) → 使用本采集器的推荐值
+        if not max_pages:
+            max_pages = self.SPIDER_MAX_PAGES.get(name, 20)
 
         try:
             from bid_collector.main import SPIDERS
@@ -348,7 +514,18 @@ class SpiderTaskManager:
             count = spider.run(max_pages=max_pages, start_date=start_date)
 
             with self._tasks_lock:
-                if self.should_stop(name):
+                # 再次检查是否超时 (即使 spider.run 正常返回, 也可能已超时)
+                started_at = task.get("started_at")
+                timeout_min = task.get("timeout_minutes", 120)
+                is_timeout = False
+                if started_at:
+                    elapsed = (datetime.now() - started_at).total_seconds()
+                    is_timeout = elapsed > timeout_min * 60
+                if is_timeout:
+                    task["status"] = "timeout"
+                    task["progress"] = f"超时完成 (新增 {count} 条, 跳过 {skipped[0]} 条)"
+                    task["error"] = f"运行超过 {timeout_min} 分钟 (被强制回收时刚好完成)"
+                elif self.should_stop(name):
                     task["status"] = "stopped"
                     task["progress"] = f"已停止 (新增 {count} 条, 跳过 {skipped[0]} 条)"
                 else:
@@ -358,6 +535,8 @@ class SpiderTaskManager:
                 task["collected"] = count
                 task["skipped"] = skipped[0]
                 task["finished_at"] = datetime.now()
+                # 清空 thread 引用 (避免 is_alive() 误判, 让 cleanup 能识别"已死线程但 status 仍 running"的情况)
+                task["thread"] = None
 
                 self._task_history.append({
                     "spider": name,
@@ -385,6 +564,8 @@ class SpiderTaskManager:
                 task["error_traceback"] = tb_text
                 task["error_location"] = tb_last_file
                 task["finished_at"] = datetime.now()
+                # 清空 thread 引用 (异常退出后 is_alive() 返回 False 但 status 已被设为 error, 保险)
+                task["thread"] = None
             self.add_log(name, f"💥 采集异常: {error_msg}  ({tb_last_file})", "error",
                          detail={"error": error_msg, "traceback": tb_text[-2000:]})
             logger.error(f"采集器 {name} 运行异常: {e}\n{tb_text}")

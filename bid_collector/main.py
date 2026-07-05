@@ -10,6 +10,10 @@ from bid_collector.spiders.lanzhou_spider import LanzhouSpider
 from bid_collector.spiders.jiangxi_spider import JiangxiSpider
 from bid_collector.spiders.qhggzy_spider import QhggzySpider
 from bid_collector.spiders.gansu_spider import GansuSpider
+from bid_collector.spiders.guangdong_spider import GuangdongSpider
+from bid_collector.spiders.industry_news_spider import IndustryNewsSpider
+from bid_collector.spiders.anhui_spider import AnhuiSpider
+from bid_collector.spiders.fujian_spider import FujianSpider
 
 
 def setup_logging():
@@ -38,6 +42,10 @@ SPIDERS = {
     "jiangxi": JiangxiSpider,
     "qhggzy": QhggzySpider,
     "gansu": GansuSpider,
+    "guangdong": GuangdongSpider,
+    "industry_news": IndustryNewsSpider,
+    "anhui": AnhuiSpider,
+    "fujian": FujianSpider,
 }
 
 
@@ -112,6 +120,11 @@ def main():
         help="启用定时采集模式",
     )
     parser.add_argument(
+        "--no-rewrite",
+        action="store_true",
+        help="industry_news 专用: 禁用 DeepSeek 伪原创, 只采集不处理",
+    )
+    parser.add_argument(
         "--init-db",
         action="store_true",
         help="仅初始化数据库",
@@ -139,6 +152,8 @@ def main():
         kwargs = {}
         if args.columns:
             kwargs["columns"] = args.columns
+        if args.no_rewrite:
+            kwargs["no_rewrite"] = True
         run_spider(args.spider, max_pages=args.pages, **kwargs)
     else:
         run_all(max_pages=args.pages)

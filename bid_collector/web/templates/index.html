@@ -144,7 +144,7 @@
     <div class="tabs-bar">
         <div class="tabs-inner">
             <button class="tab-btn active" onclick="switchTab('bids')">招标信息</button>
-            <button class="tab-btn" onclick="switchTab('news')">政策法规</button>
+            <button class="tab-btn" onclick="switchTab('news')">行业资讯</button>
         </div>
     </div>
     <div class="container">
@@ -891,15 +891,21 @@
                     o.textContent = c.column_name + ' (' + c.count + ')';
                     sel.appendChild(o);
                 });
+                // 数据来源: 动态从 /api/news/stats 拉取 (避免硬编码遗漏新源)
                 const srcSel = document.getElementById('newsSource');
-                const sources = [...new Set(r.data.map(() => '中国政府采购网-政策法规'))];
                 srcSel.innerHTML = '<option value="">全部来源</option>';
-                sources.forEach(s => {
-                    const o = document.createElement('option');
-                    o.value = s;
-                    o.textContent = s;
-                    srcSel.appendChild(o);
-                });
+                try {
+                    const sr = await fetchJSON('/api/news/stats');
+                    if (sr.code === 0 && sr.data && sr.data.by_source) {
+                        sr.data.by_source.forEach(s => {
+                            if (!s.source) return;
+                            const o = document.createElement('option');
+                            o.value = s.source;
+                            o.textContent = s.source + ' (' + s.cnt + ')';
+                            srcSel.appendChild(o);
+                        });
+                    }
+                } catch (e) { console.warn('loadNewsSources failed:', e); }
             } catch (e) { console.error(e); }
         }
 

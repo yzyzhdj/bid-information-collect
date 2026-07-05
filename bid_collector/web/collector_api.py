@@ -99,7 +99,7 @@ def start_scheduler():
         elif interval_hours is not None:
             ok, msg = task_manager.start_scheduler(interval_hours=float(interval_hours))
         else:
-            ok, msg = task_manager.start_scheduler()  # 默认 4 小时
+            ok, msg = task_manager.start_scheduler()  # 默认 60 分钟
         if ok:
             return jsonify({"code": 0, "message": msg})
         return jsonify({"code": 400, "message": msg}), 400
@@ -118,6 +118,31 @@ def stop_scheduler():
         return jsonify({"code": 400, "message": msg}), 400
     except Exception as e:
         logger.error(f"stop_scheduler错误: {e}")
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@collector_bp.route("/scheduler/selected", methods=["GET", "POST"])
+@require_admin_token
+def scheduler_selected():
+    """获取/设置定时采集选中的采集器."""
+    try:
+        if request.method == "GET":
+            selected = task_manager.get_scheduler_selected()
+            all_spiders = [{"name": t["name"], "label": t["label"]}
+                           for t in task_manager._tasks.values()]
+            return jsonify({"code": 0, "data": {
+                "selected": selected,
+                "all_spiders": all_spiders,
+            }})
+        else:
+            data = request.get_json(silent=True) or {}
+            spider_names = data.get("spiders", [])
+            ok, msg = task_manager.set_scheduler_selected(spider_names)
+            if ok:
+                return jsonify({"code": 0, "message": msg})
+            return jsonify({"code": 400, "message": msg}), 400
+    except Exception as e:
+        logger.error(f"scheduler_selected错误: {e}")
         return jsonify({"code": 1, "message": str(e)}), 500
 
 
@@ -540,6 +565,26 @@ def proxy_strategy():
         return jsonify({"code": 1, "message": str(e)}), 500
 
 
+@collector_bp.route("/proxy/fetch_count", methods=["POST"])
+@require_admin_token
+def proxy_fetch_count():
+    """设置每次从API拉取的IP数量 (1-100, 默认1)"""
+    try:
+        from bid_collector.utils.proxy import proxy_rotator
+        body = request.get_json() or {}
+        count = body.get("count", 1)
+        try:
+            count = int(count)
+        except (TypeError, ValueError):
+            return jsonify({"code": 1, "message": "count 必须是整数"})
+        ok = proxy_rotator.set_fetch_count(count)
+        if not ok:
+            return jsonify({"code": 1, "message": "count 必须是 1-100 的整数"})
+        return jsonify({"code": 0, "message": f"fetch_count 已设置为 {count}"})
+    except Exception as e:
+        return jsonify({"code": 1, "message": str(e)}), 500
+
+
 @collector_bp.route("/proxy/test_fetch", methods=["POST"])
 @require_admin_token
 def proxy_test_fetch():
@@ -583,3 +628,95 @@ def proxy_test_fetch():
         return jsonify({"code": 0, "message": "试采完成", "data": result})
     except Exception as e:
         return jsonify({"code": 1, "message": str(e)}), 500
+
+
+@collector_bp.route("/proxy/health", methods=["GET"])
+def proxy_health():
+    """代理池健康度检查 (供外部监控/Prometheus/健康检查调用)
+
+    返回:
+    - code: 0=健康, 1=有报警
+    - healthy: bool
+    - alerts: 报警列表 (空数组=健康)
+    - data: 详细状态 (池大小/冷却数/最近刷新/失败原因等)
+
+    报警规则:
+    - 代理启用但池空 (无法服务请求)
+    - 最近一次刷新失败 (上游 API 异常)
+    - 长时间 (>5分钟) 没有成功刷新
+    """
+    try:
+        from bid_collector.utils.proxy import proxy_rotator
+        import time as _t
+
+        status = proxy_rotator.get_status()
+        pool_size = status.get("pool_size", 0)
+        cooled_count = status.get("cooled_count", 0)
+        last_refresh = status.get("last_refresh", 0)
+        last_refresh_ago = status.get("last_refresh_ago_sec")
+        last_refresh_error = status.get("last_refresh_error")
+        enabled = status.get("enabled", False)
+        total_requested = status.get("total_requested", 0)
+        total_rotated = status.get("total_rotated", 0)
+        # 获取当前是否在异步刷新
+        is_refilling = proxy_rotator._refilling
+
+        alerts = []
+        if not enabled:
+            # 未启用: 不算报警 (用户主动停的)
+            health_status = "disabled"
+        else:
+            health_status = "healthy"
+            # 报警 1: 启用但池空
+            if pool_size == 0:
+                alerts.append({
+                    "level": "critical",
+                    "code": "PROXY_POOL_EMPTY",
+                    "message": "代理已启用但池中无 IP, 所有请求将走非代理路径或失败",
+                })
+                health_status = "critical"
+            # 报警 2: 上次刷新失败
+            if last_refresh_error:
+                alerts.append({
+                    "level": "error",
+                    "code": "LAST_REFRESH_FAILED",
+                    "message": f"上次刷新失败: {last_refresh_error}",
+                })
+                health_status = "critical"
+            # 报警 3: 长时间没刷新 (5分钟) 但启用状态
+            if last_refresh and last_refresh_ago and last_refresh_ago > 300:
+                alerts.append({
+                    "level": "warning",
+                    "code": "STALE_REFRESH",
+                    "message": f"已 {round(last_refresh_ago)}s 未刷新, 后台线程可能异常",
+                })
+                if health_status == "healthy":
+                    health_status = "warning"
+
+        return jsonify({
+            "code": 0 if not alerts else 1,
+            "healthy": not alerts,
+            "status": health_status,
+            "alerts": alerts,
+            "data": {
+                "enabled": enabled,
+                "pool_size": pool_size,
+                "cooled_count": cooled_count,
+                "total_requested": total_requested,
+                "total_rotated": total_rotated,
+                "is_refilling": is_refilling,
+                "last_refresh_ago_sec": last_refresh_ago,
+                "last_refresh_error": last_refresh_error,
+                "config": status.get("config", {}),
+            },
+        })
+    except Exception as e:
+        logger.exception(f"proxy_health错误: {e}")
+        return jsonify({
+            "code": 1,
+            "healthy": False,
+            "status": "error",
+            "alerts": [{"level": "critical", "code": "HEALTH_CHECK_FAILED",
+                        "message": f"健康检查异常: {e}"}],
+            "data": {},
+        }), 500

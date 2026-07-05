@@ -60,6 +60,34 @@ app.register_blueprint(admin_bp)
 app.register_blueprint(collector_bp)
 
 
+# 全局 JSON 错误处理 (修复前端 "Unexpected token '<', '<html>...'" 错误)
+# 之前任何未捕获异常 Flask 都返回 HTML 错误页, 前端 fetchJSON().json() 解析失败
+@app.errorhandler(404)
+def _json_404(e):
+    return jsonify({"code": 404, "message": f"接口不存在: {request.path}"}), 404
+
+
+@app.errorhandler(405)
+def _json_405(e):
+    return jsonify({"code": 405, "message": f"方法不允许: {request.method} {request.path}"}), 405
+
+
+@app.errorhandler(500)
+def _json_500(e):
+    logger.exception(f"500 错误: {request.method} {request.path}")
+    return jsonify({"code": 500, "message": f"服务器内部错误: {e}"}), 500
+
+
+@app.errorhandler(Exception)
+def _json_exception(e):
+    # 跳过 HTTPException (已由上面 404/405/500 处理)
+    from werkzeug.exceptions import HTTPException
+    if isinstance(e, HTTPException):
+        return jsonify({"code": e.code, "message": e.description}), e.code
+    logger.exception(f"未捕获异常: {request.method} {request.path}")
+    return jsonify({"code": 500, "message": f"服务器内部错误: {type(e).__name__}: {e}"}), 500
+
+
 @app.before_request
 def log_request():
     logger.info(f"请求: {request.method} {request.path}")

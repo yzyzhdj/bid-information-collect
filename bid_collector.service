@@ -1,18 +1,70 @@
 [Unit]
 Description=Bid Information Collector Service
 After=network.target mysql.service
+# 反向依赖: 关闭时先停这个服务
+Before=shutdown.target
 
 [Service]
-Type=notify
+# Type=simple: 不依赖 sd_notify 心跳 (Python/Flask 默认不主动发)
+Type=simple
+
+# 进程管理
+# ==============================
+# 注意: 部署时需要根据实际用户/路径修改下面 4 行
+# 1) User / Group: 实际运行用户 (生产环境通常用 root 或专用用户如 www)
+# 2) WorkingDirectory: 项目根目录 (gunicorn_config.py 在这里)
+# 3) EnvironmentFile: .env 文件路径 (数据库密码等)
+# 4) ExecStart: gunicorn 可执行文件路径 (在 venv/bin/ 下)
+# ==============================
 User=www
 Group=www
 WorkingDirectory=/www/wwwroot/bid_collector_app
 EnvironmentFile=/www/wwwroot/bid_collector_app/.env
+
+# 启动 gunicorn (用 venv 下的 gunicorn, 配置从 gunicorn_config.py 读)
+#   workers/threads/worker_class 在 gunicorn_config.py 里配置 (默认 4 workers × 8 threads gthread)
 ExecStart=/www/wwwroot/bid_collector_app/venv/bin/gunicorn -c gunicorn_config.py wsgi:app
+
+# ============================================================
+# 自动重启策略 (修复 "卡死到第二天必须 systemctl restart" 问题)
+# ============================================================
+# 任何原因退出 (正常/异常/被 kill) 都自动重启
 Restart=always
+# 重启前等待 5 秒, 给数据库/网络留缓冲
 RestartSec=5
+# 防止 5 分钟内重启超过 10 次刷屏 (典型 "启动即崩" 故障)
+StartLimitBurst=10
+StartLimitIntervalSec=300
+# 持续 5 分钟无响应视为卡死, 强 kill 后重启
+#   注意: WatchdogSec=300 需要应用主动发 sd_notify WATCHDOG=1
+#   如果应用没实现 watchdog, 这行不会生效, 不会造成额外问题
+WatchdogSec=300
+
+# 资源限制 (防止内存泄漏拖垮服务器)
+#   4 workers × ~500MB ≈ 2GB 起步, 留 4G 上限
+LimitNOFILE=65535
+MemoryMax=4G
+# 虚拟内存上限 (防止 gunicorn + Playwright 进程把 swap 吃满)
+LimitAS=8G
+
+# 优雅停机
+KillMode=mixed
+# SIGTERM 后 30s 才 SIGKILL (让 gunicorn 完成处理中的请求, 触发 graceful_timeout)
+TimeoutStopSec=30
+
+# ============================================================
+# 日志收集 (便于 journald 监控)
+# ============================================================
 StandardOutput=journal
 StandardError=journal
+SyslogIdentifier=bid-collector
+
+# 安全加固 (注意 Playwright 需要在临时目录写文件, 放开 PrivateTmp)
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+# Playwright 浏览器 + 日志目录需要可写
+ReadWritePaths=/www/wwwroot/bid_collector_app/logs /www/wwwroot/bid_collector_app/data /www/wwwroot/bid_collector_app/.playwright-browsers
 
 [Install]
 WantedBy=multi-user.target
