@@ -20,12 +20,16 @@ wsgi_app = "wsgi:app"
 bind = os.getenv("GUNICORN_BIND", "0.0.0.0:5000")
 
 # ===== 并发模型 =====
-# -w N: 进程数 (推荐 = CPU 核数, 4 核 = 4)
-# -k gthread: 每进程 N 线程, 适合 IO 密集 (爬虫/HTTP 请求)
-# threads: 每 worker 线程数 (gthread 模式下生效, 建议 4-8)
-workers = int(os.getenv("GUNICORN_WORKERS", "4"))
+# 单进程 (1 worker) + 多线程 (32 threads) - 用线程共享内存
+# 原因: task_manager._tasks / _realtime_logs 是 in-memory 状态, 多 worker 各自独立
+#       会导致前端轮询时状态在 4 个 worker 间跳动 (一会采集一会空闲)
+# 单 worker + 32 线程既保留并发, 又让状态共享
+# -w 1: 进程数 (1 = 单进程, 状态天然共享)
+# -k gthread: 每线程 1 个请求 (适合 IO 密集)
+# threads: 线程数 (32 覆盖 11 个 spider + 前端并发)
+workers = int(os.getenv("GUNICORN_WORKERS", "1"))
 worker_class = os.getenv("GUNICORN_WORKER_CLASS", "gthread")
-threads = int(os.getenv("GUNICORN_THREADS", "8"))
+threads = int(os.getenv("GUNICORN_THREADS", "32"))
 
 # ===== 超时 =====
 # 单个请求超过 180s 强制 kill worker (避免 spider 卡死拖垮 worker)
@@ -39,18 +43,18 @@ graceful_timeout = 30
 # preload_app=True: 主进程先加载 app, 再 fork worker (节省内存 + 早发现 import 错误)
 preload_app = True
 # worker 超时挂起自动重启 (默认 false, 建议开)
-max_requests = 1000        # 每个 worker 处理 1000 个请求后回收 (防内存泄漏)
-max_requests_jitter = 100  # 随机抖动, 避免所有 worker 同时重启
+# 注意: 当前 workers=1 单进程模式, max_requests 触发的是 master 重启 (短时中断)
+# 调大到 10000 减少重启频率; 长跑爬虫内存稳定, 不需频繁回收
+max_requests = 10000        # 每个 worker 处理 10000 个请求后回收 (防内存泄漏)
+max_requests_jitter = 500   # 随机抖动, 避免 worker 集中重启
 
 # ===== 日志 =====
-accesslog = os.path.join(LOG_DIR, "access.log")
-errorlog = os.path.join(LOG_DIR, "error.log")
+# 走 stdout/stderr, 由 systemd journal 统一收集 (解决 logs/ 目录权限问题)
+accesslog = "-"
+errorlog = "-"
 loglevel = os.getenv("GUNICORN_LOG_LEVEL", "info")
 # access 日志格式
 access_log_format = '%(h)s %(l)s %(u)s %(t)s "%(r)s" %(s)s %(b)s "%(f)s" "%(a)s" %(L)s'
-
-# pid 文件 (systemd kill -SIGTERM 时用)
-pidfile = os.path.join(LOG_DIR, "gunicorn.pid")
 
 # ===== 进程名 (ps/top 显示友好) =====
 proc_name = "bid-collector"
