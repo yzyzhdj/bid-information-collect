@@ -184,7 +184,3 @@ GET /api/attachments/<att_id>/download
 2. 首次使用请先运行 `--init-db` 初始化数据库
 3. 定时采集模式会持续运行，按 Ctrl+C 可停止
 4. 附件默认存储在 `bid_collector/attachments/` 目录下
-
-## 许可证
-
-MIT License
