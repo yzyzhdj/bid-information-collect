@@ -63,7 +63,7 @@ PROXY_API_URL = os.getenv(
     "PROXY_API_URL",
     "http://proxy.siyetian.com/apis_get.html"
 )
-PROXY_TOKEN = os.getenv("PROXY_TOKEN", "gHbi1ST6lVMNRVR04ERJFzTB1STqFUeNpWQ10ERVJjTqlENNpXTz8EVVVjT6VEN.QM3YTMxQTM4cTM")
+PROXY_TOKEN = os.getenv("PROXY_TOKEN", "#")
 PROXY_TYPE = os.getenv("PROXY_TYPE", "0")  # 0=http/https, 1=socks5
 PROXY_POOL_SIZE = int(os.getenv("PROXY_POOL_SIZE", "20"))  # 池大小 (容量上限)
 PROXY_FETCH_COUNT = int(os.getenv("PROXY_FETCH_COUNT", "1"))  # 每次从API拉取的IP数量
@@ -75,7 +75,7 @@ PROXY_TIMEOUT = int(os.getenv("PROXY_TIMEOUT", "10"))
 PROXY_SPIDERS = os.getenv("PROXY_SPIDERS", "ggzy,ccgp,lanzhou,jiangxi,qhggzy")
 
 # ========== DeepSeek 配置 (用于补全采购单位/中标单位概况) ==========
-DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "sk-d12d85b1306649bb92777b87eb6f2343")
+DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "#")
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
 DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
 DEEPSEEK_TIMEOUT = int(os.getenv("DEEPSEEK_TIMEOUT", "60"))
