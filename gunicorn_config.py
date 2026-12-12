@@ -32,21 +32,26 @@ worker_class = os.getenv("GUNICORN_WORKER_CLASS", "gthread")
 threads = int(os.getenv("GUNICORN_THREADS", "32"))
 
 # ===== 超时 =====
-# 单个请求超过 180s 强制 kill worker (避免 spider 卡死拖垮 worker)
-timeout = 180
+# 单个请求超过 3600s 强制 kill worker (采集器单轮可能运行数小时, 需留出充足时间)
+# 注意: 采集器运行在后台线程, 不受请求超时影响, 但 gunicorn master 仍会监控 worker 响应
+# sync worker 的 timeout 是指"从接收请求到返回响应"的时间; gthread worker 中每个线程独立
+timeout = 3600
 # 客户端空闲连接 keep-alive 5s
 keepalive = 5
 # worker 优雅重启的最大时间
 graceful_timeout = 30
 
 # ===== 进程管理 =====
-# preload_app=True: 主进程先加载 app, 再 fork worker (节省内存 + 早发现 import 错误)
-preload_app = True
-# worker 超时挂起自动重启 (默认 false, 建议开)
-# 注意: 当前 workers=1 单进程模式, max_requests 触发的是 master 重启 (短时中断)
-# 调大到 10000 减少重启频率; 长跑爬虫内存稳定, 不需频繁回收
-max_requests = 10000        # 每个 worker 处理 10000 个请求后回收 (防内存泄漏)
-max_requests_jitter = 500   # 随机抖动, 避免 worker 集中重启
+# preload_app=False: 每个 worker 独立加载 app (避免后台线程在主进程中运行)
+# 注意: preload_app=True 会导致 task_manager 单例和后台线程在主进程中初始化,
+#       worker fork 后这些线程不在 worker 中, gunicorn master 会认为 worker 无响应而重启
+#       由于 workers=1, 单进程模式下 preload_app 没有必要
+preload_app = False
+# max_requests=0: 禁用 worker 自动重启 (防止后台采集线程被强制终止)
+# 由于后台线程(demon=False)会阻止进程退出, max_requests 触发的重启会中断采集任务
+# 内存泄漏保护由 systemd Watchdog + 自动重启机制替代
+max_requests = 0
+max_requests_jitter = 0
 
 # ===== 日志 =====
 # 走 stdout/stderr, 由 systemd journal 统一收集 (解决 logs/ 目录权限问题)
@@ -80,3 +85,17 @@ def worker_int(worker):
 
 def worker_abort(worker):
     worker.log.error(f"[gunicorn] Worker {worker.pid} aborted (timeout)")
+
+
+def worker_exiting(server, worker):
+    """Worker 退出时记录内存使用, 帮助排查 OOM kill"""
+    try:
+        import resource, os
+        rss_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        rss_mb = rss_kb / 1024
+        worker.log.warning(
+            f"[gunicorn] Worker {worker.pid} exiting, "
+            f"peak RSS={rss_mb:.0f}MB, PID={os.getpid()}"
+        )
+    except Exception:
+        worker.log.warning(f"[gunicorn] Worker {worker.pid} exiting")

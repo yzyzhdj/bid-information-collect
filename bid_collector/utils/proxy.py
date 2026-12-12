@@ -87,6 +87,8 @@ class ProxyRotator:
         # 池空时是否正在异步刷新 (避免多个 get_proxy() 触发多次 API 调用)
         self._refilling = False
         self._refill_lock = threading.Lock()
+        # 上次触发异步刷新的时间戳 (防止频繁触发 API)
+        self._last_refill_trigger = 0.0
         # 启动后台刷新线程 (无论是否启用都启动, 启用后再实际刷新)
         self._start_refresh_thread()
 
@@ -201,52 +203,74 @@ class ProxyRotator:
             self._refresh_stop.wait(10)  # 10秒轮询一次
 
     # ---------------- 获取/轮换 ----------------
-    def get_proxy(self, force_new: bool = False) -> Optional[ProxyInfo]:
+    def get_proxy(self, force_new: bool = False, wait_timeout: float = 8.0) -> Optional[ProxyInfo]:
         """获取一个可用代理
-        force_new=True: 强制轮换新IP (用于失败重试)
 
-        池空时: 不再同步阻塞刷新, 而是启动一次性后台线程异步刷新,
-        本次 get_proxy 直接返回 None. 这样避免 30 分钟一次的定时采集
-        在池空时所有 spider 线程同步阻塞 10s+ 引发死循环/CPU 100% 问题.
+        force_new=True: 强制轮换新IP (用于失败重试), 等待时间更长
+        wait_timeout: 池空时等待异步刷新的最长时间 (秒)
+
+        池空时: 等待异步刷新完成 (最多 wait_timeout 秒), 而不是立即返回 None.
+        避免代理失效后所有请求直连被目标网站拦截, 导致采集任务全部中断.
         """
         if not self._enabled:
             return None
-        with self._pool_lock:
-            now = time.time()
-            # 清理过期冷却
-            self._cooled = {k: v for k, v in self._cooled.items() if v > now}
 
-            if not self._pool:
-                # 池空, 触发一次异步刷新 (不阻塞当前请求)
+        deadline = time.time() + wait_timeout
+        logged_waiting = False
+
+        while True:
+            with self._pool_lock:
+                now = time.time()
+                # 清理过期冷却
+                self._cooled = {k: v for k, v in self._cooled.items() if v > now}
+
+                if self._pool:
+                    if self._strategy == "per_request":
+                        # 每个请求都换: 轮盘式
+                        p = self._pool[0]
+                        self._pool.rotate(-1)  # 把第一个换到末尾
+                        self._total_rotated += 1
+                    elif self._strategy == "per_page":
+                        # 同一 IP 用 5 次再换
+                        if self._pool[0].total_used >= 5:
+                            self._pool.rotate(-1)
+                        p = self._pool[0]
+                    else:  # per_session / 默认
+                        # 一直用同一个, 直到失败
+                        p = self._pool[0]
+
+                    p.last_used = now
+                    p.total_used += 1
+                    self._total_requested += 1
+                    return p
+
+                # 池空, 触发异步刷新
                 self._trigger_async_refill()
-                logger.warning("[Proxy] 池为空, 已触发异步刷新, 本次返回 None")
+
+            # 释放锁后等待刷新完成
+            if time.time() >= deadline:
+                logger.warning(f"[Proxy] 等待 {wait_timeout}s 后池仍为空, 返回 None (本次请求将直连)")
                 return None
 
-            if self._strategy == "per_request":
-                # 每个请求都换: 轮盘式
-                p = self._pool[0]
-                if not force_new:
-                    self._pool.rotate(-1)  # 把第一个换到末尾
-                self._total_rotated += 1
-            elif self._strategy == "per_page":
-                # 同一 IP 用 5 次再换
-                if self._pool[0].total_used >= 5:
-                    self._pool.rotate(-1)
-                p = self._pool[0]
-            else:  # per_session / 默认
-                # 一直用同一个, 直到失败
-                p = self._pool[0]
+            if not logged_waiting:
+                logger.info(f"[Proxy] 池为空, 等待异步刷新 (最多 {wait_timeout}s)...")
+                logged_waiting = True
 
-            p.last_used = now
-            p.total_used += 1
-            self._total_requested += 1
-            return p
+            time.sleep(1)
 
     def _trigger_async_refill(self):
-        """池空时异步触发一次刷新, 仅一个线程在跑 (避免多线程同时打 API)"""
+        """池空时异步触发一次刷新, 仅一个线程在跑 (避免多线程同时打 API)
+
+        防频繁触发: 距上次触发不足 3 秒则跳过 (刷新线程本身有 _refilling 锁,
+        这里额外加时间间隔防止刷新秒失败后立即重试导致 API 被刷)
+        """
         with self._refill_lock:
             if self._refilling:
                 return  # 已有刷新线程在跑
+            now = time.time()
+            if now - self._last_refill_trigger < 3:
+                return  # 距上次触发不足 3 秒, 跳过
+            self._last_refill_trigger = now
             self._refilling = True
         t = threading.Thread(target=self._async_refill_worker, daemon=True,
                              name="proxy-async-refill")
@@ -270,22 +294,32 @@ class ProxyRotator:
             proxy.fail_count = 0
 
     def mark_failed(self, proxy: ProxyInfo, cooldown_sec: int = 300):
-        """标记代理失败, 冷却 5 分钟内不再使用"""
+        """标记代理失败, 立即移除并冷却.
+
+        失败1次即移除 (fetch_count=1 时需要快速换IP, 不等3次).
+        冷却 cooldown_sec 秒内不会被 refresh 重新加入池.
+        """
         if not proxy:
             return
-        proxy.fail_count += 1
-        proxy.last_failed = time.time()
-        # 失败3次直接冷却
-        if proxy.fail_count >= 3:
+
+        pool_now_empty = False
+        with self._pool_lock:
+            proxy.fail_count += 1
+            proxy.last_failed = time.time()
+            # 失败即移除 + 冷却 (快速换IP, 不再等3次)
             self._cooled[f"{proxy.ip}:{proxy.port}"] = time.time() + cooldown_sec
-            with self._pool_lock:
-                try:
-                    self._pool.remove(proxy)
-                except ValueError:
-                    pass
-            logger.warning(f"[Proxy] {proxy.ip}:{proxy.port} 失败 {proxy.fail_count} 次, 冷却 {cooldown_sec}s 并移除")
-        else:
-            logger.warning(f"[Proxy] {proxy.ip}:{proxy.port} 失败 ({proxy.fail_count}/3)")
+            try:
+                self._pool.remove(proxy)
+            except ValueError:
+                pass
+            pool_now_empty = len(self._pool) == 0
+
+        logger.warning(f"[Proxy] {proxy.ip}:{proxy.port} 失败 {proxy.fail_count} 次, 冷却 {cooldown_sec}s 并移除")
+
+        # 移除后池空则立即触发异步刷新
+        if pool_now_empty:
+            logger.warning("[Proxy] 池已空, 立即触发异步刷新")
+            self._trigger_async_refill()
 
     # ---------------- 测试 ----------------
     def test_single(self) -> Dict:

@@ -1,8 +1,32 @@
 import threading
 import time
+import gc
+import os
 from datetime import datetime
 from loguru import logger
 from bid_collector.db.mysql_helper import db_manager
+
+
+def _log_memory_usage():
+    """记录当前进程内存使用情况 (用于排查 MemoryMax OOM kill)"""
+    try:
+        import resource
+        # ru_maxrss: peak resident set size (Linux: KB, macOS: bytes)
+        rss_kb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        rss_mb = rss_kb / 1024
+    except (ImportError, AttributeError):
+        rss_mb = 0
+    try:
+        # /proc/self/status 中 VmRSS 更准确 (Linux only)
+        with open("/proc/self/status", "r") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    rss_mb = int(line.split()[1]) / 1024  # KB -> MB
+                    break
+    except (FileNotFoundError, OSError, ValueError):
+        pass
+    logger.info(f"[Memory] RSS={rss_mb:.0f}MB, PID={os.getpid()}")
+    return rss_mb
 
 
 class SpiderTaskManager:
@@ -32,6 +56,9 @@ class SpiderTaskManager:
         self._realtime_logs = []
         self._logs_lock = threading.Lock()
         self._init_tasks()
+        # 内存监控线程 (每5分钟记录一次, 排查 MemoryMax OOM kill)
+        self._mem_monitor_thread = threading.Thread(target=self._mem_monitor_loop, daemon=True)
+        self._mem_monitor_thread.start()
 
     def _init_tasks(self):
         spider_configs = [
@@ -71,6 +98,11 @@ class SpiderTaskManager:
                 "description": "采集甘肃经济信息网公开招标、中标公示、竞争性磋商等7个栏目",
             },
             {
+                "name": "gansu_nh",
+                "label": "甘肃能化投招标信息",
+                "description": "采集甘肃能化投招标信息平台公开招标、邀请招标、谈判采购、寻比采购、竞价采购、单一来源采购6个栏目",
+            },
+            {
                 "name": "guangdong",
                 "label": "广东省招标投标监管网",
                 "description": "采集广东省招标投标监管网交易公告(工程建设/政府采购/产权交易等)",
@@ -89,6 +121,11 @@ class SpiderTaskManager:
                 "name": "fujian",
                 "label": "福建省公共资源交易平台",
                 "description": "采集福建省公共资源交易平台(省级+福州+泉州)工程建设/政府采购公告",
+            },
+            {
+                "name": "jilin",
+                "label": "吉林省公共资源交易中心",
+                "description": "采集吉林省公共资源交易中心政府采购公告(招标/中标/变更/废标/征求意见/合同)",
             },
         ]
         for cfg in spider_configs:
@@ -210,7 +247,7 @@ class SpiderTaskManager:
             thread = threading.Thread(
                 target=self._run_spider,
                 args=(name, max_pages, start_date),
-                daemon=True,
+                daemon=False,
             )
             task["thread"] = thread
             thread.start()
@@ -293,6 +330,21 @@ class SpiderTaskManager:
             self._stop_events[name].set()
             task["status"] = "stopping"
             task["progress"] = "正在停止..."
+            task["stop_requested_at"] = datetime.now()
+
+            import threading
+            def force_stop_after_timeout():
+                time.sleep(30)
+                with self._tasks_lock:
+                    t = self._tasks.get(name)
+                    if t and t["status"] == "stopping":
+                        logger.warning(f"[Task] {name} 停止超时, 强制重置状态")
+                        t["status"] = "error"
+                        t["progress"] = "停止超时, 已强制重置"
+                        t["error"] = "用户点击停止后超过30秒未响应, 已强制重置"
+                        t["finished_at"] = datetime.now()
+
+            threading.Thread(target=force_stop_after_timeout, daemon=True).start()
             return True, f"正在停止采集器 {task['label']}"
 
     def should_stop(self, name):
@@ -346,7 +398,7 @@ class SpiderTaskManager:
         self._scheduler_running = True
         self._scheduler_thread = threading.Thread(
             target=self._scheduler_loop,
-            daemon=True,
+            daemon=False,
         )
         self._scheduler_thread.start()
         return True, f"定时任务已启动，每 {interval_minutes} 分钟执行一次"
@@ -361,20 +413,26 @@ class SpiderTaskManager:
     def _scheduler_loop(self):
         interval = self._scheduler_interval_minutes
         logger.info(f"定时采集启动，间隔 {interval} 分钟")
-        # 定时任务默认只采集最近 1 天 (避免重复拉历史数据)
         from datetime import timedelta
-        default_start = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+        default_start = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d")
         selected = list(self._scheduler_selected) if self._scheduler_selected else None
         if selected:
             logger.info(f"定时采集仅运行选中的 {len(selected)} 个采集器: {selected}")
+        logger.info(f"定时采集首次触发: start_date={default_start}, spiders={selected}")
         self.start_all(max_pages=None, start_date=default_start, spiders=selected)
 
-        # 轮询间隔: 短间隔时 (≤10 min) 用 15s, 否则 60s
         poll_sec = 15 if interval <= 10 else 60
+        cycle_count = 0
         while self._scheduler_running:
             time.sleep(poll_sec)
+            cycle_count += 1
+            if cycle_count % 10 == 0:
+                running_count = sum(1 for t in self._tasks.values() if t["status"] == "running")
+                completed_count = sum(1 for t in self._tasks.values() if t["status"] == "completed")
+                error_count = sum(1 for t in self._tasks.values() if t["status"] == "error")
+                logger.debug(f"定时采集轮询[{cycle_count}]: 运行中={running_count}, 已完成={completed_count}, 错误={error_count}, scheduler_running={self._scheduler_running}")
+            
             next_run = self._get_next_run_time()
-            # next_run 可能是 datetime 或 str (兼容)
             if isinstance(next_run, str):
                 try:
                     next_run_dt = datetime.fromisoformat(next_run)
@@ -383,11 +441,12 @@ class SpiderTaskManager:
             else:
                 next_run_dt = next_run
             if next_run_dt and datetime.now() >= next_run_dt:
-                logger.info("定时任务触发采集")
-                # 每次定时按当前时间动态计算，并使用当前选中的采集器
-                cur_start = (datetime.now() - timedelta(days=1)).strftime("%Y-%m-%d")
+                logger.info(f"定时任务触发采集 (距离上次 {interval} 分钟)")
+                cur_start = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d")
                 cur_selected = list(self._scheduler_selected) if self._scheduler_selected else None
-                self.start_all(max_pages=None, start_date=cur_start, spiders=cur_selected)
+                logger.info(f"定时采集参数: start_date={cur_start}, spiders={cur_selected}")
+                results = self.start_all(max_pages=None, start_date=cur_start, spiders=cur_selected)
+                logger.info(f"定时采集启动结果: {results}")
                 # 不追加占位心跳记录: 每个 spider 跑完后会通过 _task_history.append
                 # 追加带 label/spider/started_at/finished_at/collected/status 的完整记录,
                 # 避免前端渲染成 "0 条 undefined"
@@ -395,13 +454,19 @@ class SpiderTaskManager:
     def _get_next_run_time(self):
         if not self._scheduler_running:
             return None
-        running_tasks = [t for t in self._tasks.values() if t["started_at"]]
-        if not running_tasks:
-            return datetime.now().isoformat()
-        latest_start = max(t["started_at"] for t in running_tasks if t["started_at"])
-        from datetime import timedelta
-        next_time = latest_start + timedelta(minutes=self._scheduler_interval_minutes)
-        return next_time.isoformat()
+        running_tasks = [t for t in self._tasks.values() if t["status"] == "running"]
+        if running_tasks:
+            latest_start = max(t["started_at"] for t in running_tasks if t["started_at"])
+            from datetime import timedelta
+            next_time = latest_start + timedelta(minutes=self._scheduler_interval_minutes)
+            return next_time.isoformat()
+        completed_tasks = [t for t in self._tasks.values() if t["finished_at"]]
+        if completed_tasks:
+            latest_finish = max(t["finished_at"] for t in completed_tasks)
+            from datetime import timedelta
+            next_time = latest_finish + timedelta(minutes=self._scheduler_interval_minutes)
+            return next_time.isoformat()
+        return datetime.now().isoformat()
 
     # 各采集器推荐的 max_pages 配置 (按日发布量与分页大小估算)
     # 说明:
@@ -421,6 +486,7 @@ class SpiderTaskManager:
         "guangdong": 5,    # 广东 (受 Playwright 会话 5 次 API 限制, 无法提高)
         "anhui":     30,   # 安徽 (2 类 × 30 页 × 10 条 = 600 条/轮)
         "fujian":    20,   # 福建 (2 大类 × 5 子类 × 20 页, API 分页限制)
+        "jilin":     20,   # 吉林 (6 分类 × 20 页 × 20 条 = 2400 条/轮, 但 htgg/zqyjgg 数量少)
     }
 
     def _run_spider(self, name, max_pages, start_date=None):
@@ -500,8 +566,22 @@ class SpiderTaskManager:
                              detail={"page": page})
                 html = original_fetch_list(*args, **kwargs)
                 if not html:
-                    self.add_log(name, f"❌ 第 {page} 页列表获取失败", "error",
-                                 detail={"page": page})
+                    # 关键修复 (jilin 生产环境 2026-07-25 反馈):
+                    # 之前只显示"❌ 第 N 页列表获取失败", 用户无法判断是限流/SSL/超时
+                    # 现在读取 spider._last_fetch_error 拿到具体错误信息一并展示
+                    err_detail = getattr(spider, "_last_fetch_error", None)
+                    if err_detail:
+                        # 截断过长的错误信息, 避免撑爆实时日志
+                        short_err = err_detail if len(err_detail) <= 250 else err_detail[:250] + "..."
+                        self.add_log(
+                            name,
+                            f"❌ 第 {page} 页列表获取失败: {short_err}",
+                            "error",
+                            detail={"page": page, "error": err_detail[:500]},
+                        )
+                    else:
+                        self.add_log(name, f"❌ 第 {page} 页列表获取失败", "error",
+                                     detail={"page": page})
                 return html
 
             spider.fetch_list = logging_fetch_list
@@ -547,9 +627,15 @@ class SpiderTaskManager:
                     "skipped": skipped[0],
                     "status": task["status"],
                 })
+                # 限制历史记录大小, 防止长期运行内存泄漏
+                if len(self._task_history) > 200:
+                    self._task_history = self._task_history[-200:]
 
             self.add_log(name, f"🏁 采集结束: 新增 {count} 条, 跳过 {skipped[0]} 条, 共扫描 {page_count[0]} 页", "success")
             logger.info(f"采集器 {task['label']} 完成, 新增 {count} 条, 跳过 {skipped[0]} 条")
+            # 主动 GC 释放 spider 运行期间累积的临时对象 (HTML/Session 等)
+            gc.collect()
+            _log_memory_usage()
 
         except Exception as e:
             import traceback as _tb
@@ -626,6 +712,17 @@ class SpiderTaskManager:
     def clear_logs(self):
         with self._logs_lock:
             self._realtime_logs.clear()
+
+    def _mem_monitor_loop(self):
+        """每5分钟记录一次内存使用, 排查 MemoryMax=4G OOM kill"""
+        while True:
+            time.sleep(300)
+            try:
+                running = [t for t in self._tasks.values() if t["status"] == "running"]
+                if running:
+                    _log_memory_usage()
+            except Exception:
+                pass
 
 
 task_manager = SpiderTaskManager()

@@ -1,12 +1,42 @@
-requests>=2.28.0
-beautifulsoup4>=4.12.0
-pymysql>=1.1.0
-lxml>=4.9.0
-APScheduler>=3.10.0
-loguru>=0.7.0
-flask>=2.3.0
-flask-cors>=4.0.0
-gunicorn>=21.2.0
-pdfplumber>=0.11.0
-pycryptodome>=3.20.0
-playwright>=1.40.0
+# ===== Web 框架 =====
+Flask>=3.1,<4.0
+flask-cors>=6.0,<7.0
+gunicorn==23.0.0
+Werkzeug>=3.1,<4.0
+Jinja2>=3.1,<4.0
+itsdangerous>=2.2,<3.0
+blinker>=1.9,<2.0
+click>=8.1,<9.0
+MarkupSafe>=3.0,<4.0
+
+# ===== HTTP / 爬虫 =====
+requests>=2.32,<3.0
+urllib3>=2.5,<3.0
+beautifulsoup4>=4.12,<5.0
+lxml>=5.0,<7.0
+soupsieve>=2.5,<3.0
+playwright==1.60.0
+greenlet>=2.0,<4.0
+pyee>=13.0,<14.0
+
+# ===== 数据库 =====
+PyMySQL>=1.1,<2.0
+cryptography>=43.0,<50.0
+cffi>=2.0,<3.0
+
+# ===== 定时任务 =====
+APScheduler>=3.10,<4.0
+tzlocal>=5.0,<6.0
+tzdata>=2024.1
+
+# ===== 日志 =====
+loguru>=0.7,<1.0
+
+# ===== PDF 解析 =====
+pdfplumber>=0.11,<1.0
+pdfminer.six>=20240706
+pypdfium2>=4.0,<6.0
+pillow>=10.0,<13.0
+
+# ===== 加密 (福建 AES 解密) =====
+pycryptodome>=3.20,<4.0

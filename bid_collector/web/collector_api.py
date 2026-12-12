@@ -599,8 +599,8 @@ def proxy_test_fetch():
             "strategy": proxy_rotator._strategy,
             "pool_size": len(proxy_rotator._pool),
         }
-        # 取 1 个代理
-        p = proxy_rotator.get_proxy()
+        # 取 1 个代理 (诊断接口不等待刷新)
+        p = proxy_rotator.get_proxy(wait_timeout=0)
         if p:
             result["using_proxy"] = p.url
         t0 = time.time()

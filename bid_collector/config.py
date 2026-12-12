@@ -1,9 +1,21 @@
 import os
 
+# ========== 加载 .env ==========
+# 优先级: 真实环境变量 > 项目根 .env
+# 必须在读取任何 os.getenv 之前执行, 否则 main.py / start_web.py 拿不到 .env 里的配置
+_ENV_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env")
+if os.path.exists(_ENV_FILE):
+    with open(_ENV_FILE, "r", encoding="utf-8") as _f:
+        for _line in _f:
+            _line = _line.strip()
+            if _line and not _line.startswith("#") and "=" in _line:
+                _k, _, _v = _line.partition("=")
+                os.environ.setdefault(_k.strip(), _v.strip())
+
 MYSQL_HOST = os.getenv("MYSQL_HOST", "localhost")
 MYSQL_PORT = int(os.getenv("MYSQL_PORT", 3306))
 MYSQL_USER = os.getenv("MYSQL_USER", "root")
-MYSQL_PASSWORD = os.getenv("MYSQL_PASSWORD", "xiujun")
+MYSQL_PASSWORD = os.getenv("MYSQL_PASSWORD", "")
 MYSQL_DATABASE = os.getenv("MYSQL_DATABASE", "bid_data")
 MYSQL_CHARSET = "utf8mb4"
 
@@ -47,7 +59,8 @@ ADMIN_TOKEN = os.getenv("ADMIN_TOKEN", "bid_admin_2026_secure_token")
 
 LOG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bid_collector.log")
 
-ATTACHMENT_DIR = os.getenv("ATTACHMENT_DIR", "/data/tender_attachments")
+ATTACHMENT_DIR = os.getenv("ATTACHMENT_DIR", os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "attachments"))
+os.makedirs(ATTACHMENT_DIR, exist_ok=True)
 
 ATTACHMENT_EXTENSIONS = {
     ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx",
@@ -58,12 +71,22 @@ ATTACHMENT_EXTENSIONS = {
 }
 
 # ========== 代理IP配置 (动态IP池, 避免服务器IP被目标网站拦截) ==========
+# PROXY_TOKEN 必须从环境变量 (生产: .env / systemd EnvironmentFile) 读取, 禁止写死默认值
+# 不设则启动直接报错, 避免被默认过期 token 坑到
 PROXY_ENABLED = os.getenv("PROXY_ENABLED", "0") == "1"
 PROXY_API_URL = os.getenv(
     "PROXY_API_URL",
     "http://proxy.siyetian.com/apis_get.html"
 )
-PROXY_TOKEN = os.getenv("PROXY_TOKEN", "gHbi1ST6lVMNRVR04ERJFzTB1STqFUeNpWQ10ERVJjTqlENNpXTz8EVVVjT6VEN.QM3YTMxQTM4cTM")
+_PROXY_TOKEN_RAW = os.getenv("PROXY_TOKEN")
+if not _PROXY_TOKEN_RAW:
+    raise RuntimeError(
+        "PROXY_TOKEN 未设置! 请在 .env 文件里配置 PROXY_TOKEN=你的token\n"
+        "  - 开发环境: 在项目根 .env 加 PROXY_TOKEN=xxx\n"
+        "  - 生产环境: 在 systemd EnvironmentFile (.env) 里配 PROXY_TOKEN=xxx\n"
+        "  - 临时测试: PROXY_TOKEN=xxx python start_web.py"
+    )
+PROXY_TOKEN = _PROXY_TOKEN_RAW
 PROXY_TYPE = os.getenv("PROXY_TYPE", "0")  # 0=http/https, 1=socks5
 PROXY_POOL_SIZE = int(os.getenv("PROXY_POOL_SIZE", "20"))  # 池大小 (容量上限)
 PROXY_FETCH_COUNT = int(os.getenv("PROXY_FETCH_COUNT", "1"))  # 每次从API拉取的IP数量
@@ -75,7 +98,7 @@ PROXY_TIMEOUT = int(os.getenv("PROXY_TIMEOUT", "10"))
 PROXY_SPIDERS = os.getenv("PROXY_SPIDERS", "ggzy,ccgp,lanzhou,jiangxi,qhggzy")
 
 # ========== DeepSeek 配置 (用于补全采购单位/中标单位概况) ==========
-DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "sk-d12d85b1306649bb92777b87eb6f2343")
+DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
 DEEPSEEK_BASE_URL = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
 DEEPSEEK_MODEL = os.getenv("DEEPSEEK_MODEL", "deepseek-chat")
 DEEPSEEK_TIMEOUT = int(os.getenv("DEEPSEEK_TIMEOUT", "60"))

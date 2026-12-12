@@ -339,8 +339,13 @@
                 d.attachments.forEach(att => {
                     const sizeStr = att.file_size ? (att.file_size > 1048576 ? (att.file_size/1048576).toFixed(1)+'MB' : (att.file_size/1024).toFixed(1)+'KB') : '';
                     const typeIcon = {'pdf':'📄','doc':'📝','docx':'📝','xls':'📊','xlsx':'📊','zip':'📦','rar':'📦','ppt':'📑','pptx':'📑'}[att.file_type] || '📎';
-                    const downloadUrl = att.local_path ? `/api/attachments/${att.id}/download` : (att.original_url || '#');
-                    const statusTag = att.local_path ? '<span class="att-status" style="background:#d1fae5;color:#065f46;">已下载</span>' : '<span class="att-status">仅链接</span>';
+                    // 青海附件 (downloadZtbAttach.jspx) 需验证码, 链接到原网站详情页
+                    const isQhCaptcha = att.original_url && att.original_url.indexOf('downloadZtbAttach.jspx') > -1;
+                    const detailPageUrl = d.url || (att.original_url ? att.original_url.split('/wzds/')[0] : '#');
+                    const downloadUrl = isQhCaptcha ? detailPageUrl : (att.local_path ? `/api/attachments/${att.id}/download` : (att.original_url || '#'));
+                    const statusTag = isQhCaptcha
+                        ? '<span class="att-status" style="background:#fef3c7;color:#92400e;" title="青海附件需到原网站输入验证码下载">原网站</span>'
+                        : (att.local_path ? '<span class="att-status" style="background:#d1fae5;color:#065f46;">已下载</span>' : '<span class="att-status">仅链接</span>');
                     html += `<div class="attachment-item">
                         <span class="att-icon">${typeIcon}</span>
                         <a class="att-link" href="${esc(downloadUrl)}" target="_blank" rel="noopener">${esc(att.file_name)}</a>

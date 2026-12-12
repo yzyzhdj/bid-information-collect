@@ -95,13 +95,45 @@ def log_request():
 
 
 try:
-    # 启动时仅做连接验证, 不修改任何表结构 (与同库其他程序共享)
     if verify_database_connection():
         logger.info("数据库连接正常 (未执行任何 schema 变更)")
     else:
         logger.error("数据库连接失败, Web 服务可能无法正常工作")
 except Exception as e:
     logger.error(f"数据库连接验证失败: {e}")
+
+
+def _auto_start_scheduler():
+    """应用启动时自动恢复定时采集 (可选, 默认关闭)
+    
+    通过环境变量 SCHEDULER_AUTO_START=1 开启自动恢复
+    默认关闭, 避免服务重启后用户未准备好就开始采集
+    """
+    try:
+        if os.getenv("SCHEDULER_AUTO_START", "0") != "1":
+            logger.info("SCHEDULER_AUTO_START=0, 定时调度器未自动启动, 请在后台手动开启")
+            return
+        from bid_collector.web.task_manager import task_manager
+        if task_manager._scheduler_running:
+            logger.info("定时调度器已在运行, 跳过自动恢复")
+            return
+        scheduler_interval = int(os.getenv("SCHEDULER_INTERVAL_MINUTES", "50"))
+        scheduler_spiders = os.getenv("SCHEDULER_SPIDERS", "")
+        spider_list = [s.strip() for s in scheduler_spiders.split(",") if s.strip()] if scheduler_spiders else None
+        ok, msg = task_manager.start_scheduler(interval_minutes=scheduler_interval)
+        if ok:
+            if spider_list:
+                task_manager.set_scheduler_selected(spider_list)
+                logger.info(f"定时调度器自动恢复: 间隔 {scheduler_interval} 分钟, 采集器: {spider_list}")
+            else:
+                logger.info(f"定时调度器自动恢复: 间隔 {scheduler_interval} 分钟, 全部采集器")
+        else:
+            logger.info(f"定时调度器未自动恢复: {msg}")
+    except Exception as e:
+        logger.error(f"自动恢复定时调度器失败: {e}")
+
+
+_auto_start_scheduler()
 
 
 @app.route("/")

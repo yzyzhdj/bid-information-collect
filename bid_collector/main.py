@@ -10,10 +10,12 @@ from bid_collector.spiders.lanzhou_spider import LanzhouSpider
 from bid_collector.spiders.jiangxi_spider import JiangxiSpider
 from bid_collector.spiders.qhggzy_spider import QhggzySpider
 from bid_collector.spiders.gansu_spider import GansuSpider
+from bid_collector.spiders.gansu_nh_spider import GansuNhSpider
 from bid_collector.spiders.guangdong_spider import GuangdongSpider
 from bid_collector.spiders.industry_news_spider import IndustryNewsSpider
 from bid_collector.spiders.anhui_spider import AnhuiSpider
 from bid_collector.spiders.fujian_spider import FujianSpider
+from bid_collector.spiders.jilin_spider import JilinSpider
 
 
 def setup_logging():
@@ -42,10 +44,12 @@ SPIDERS = {
     "jiangxi": JiangxiSpider,
     "qhggzy": QhggzySpider,
     "gansu": GansuSpider,
+    "gansu_nh": GansuNhSpider,
     "guangdong": GuangdongSpider,
     "industry_news": IndustryNewsSpider,
     "anhui": AnhuiSpider,
     "fujian": FujianSpider,
+    "jilin": JilinSpider,
 }
 
 

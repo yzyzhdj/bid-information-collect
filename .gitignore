@@ -61,10 +61,15 @@ parse_*.py
 scan_*.py
 migrate_*.py
 add_enum_*.py
+analyze_*.py
+check_*.py
+test_*.py
 reclassify*.py
 reparse*.py
 !reclassify_category.py
 !reparse_budget.py
+!reparse_jl_buyer.py
+!reparse_budget_wan.py
 
 # 抓取调试输出 / 抓样
 _*.txt
@@ -72,10 +77,23 @@ _*.html
 _*.csv
 _*.json
 _*.xml
+_*.js
+analyze_*.txt
+analyze_*.html
+analyze_*.csv
+check_*.txt
+test_*.txt
+gsnh_*.html
+*_buyer_check.txt
 qh_*.html
 qh_*.txt
 gucheng_*.txt
 bid_*_sample.*
+
+# 本地诊断脚本 / 批处理
+diagnose_*.py
+find_*.bat
+*.bat
 
 # 备份与快照
 backup/
@@ -93,6 +111,7 @@ bid_collector.log
 bid_collector/bid_collector.log
 bid_collector/*.log
 *.pid
+logs/
 
 # 缓存目录
 deepseek_cache/

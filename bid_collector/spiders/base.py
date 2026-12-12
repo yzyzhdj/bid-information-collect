@@ -146,36 +146,54 @@ def _extract_buyer_from_title(title):
 
     策略: 在标题中找所有以机构后缀结尾的子串,
     排除后缀后紧跟机构续接字符的情况 (如"集团股份"),
-    取最长的有效匹配作为采购单位.
+    **优先选择位置最早出现的候选** (因机构名通常在标题开头),
+    当位置相同时取最长的匹配.
     短后缀 (处/局/站/院/队/村/镇/县/区) 增加约束:
       - 前一个字符不能是数字/中文数字 (排除"五处"/"三村")
+      - 前缀长度限制为 1-15 字符 (避免跨越完整机构名, id=665887)
+    关键修复 (id=665434): 优先最早出现, 避免"漳县三岔镇2026年特色旅居村..."
+    误取"年特色旅居村" (项目描述) 而非"漳县三岔镇" (机构名).
+    关键修复 (id=665887): 短后缀前缀限制 1-15 字符, 避免 lazy 正则跨越
+    "有限公司" 等完整机构名去匹配远处的 "处/站/院" 等短后缀.
+    例: "甘肃能化金昌能源化工开发有限公司年处理2万吨..." 中
+    "处" 后缀若不限制前缀长度, 会匹配 "甘肃能化金昌能源化工开发有限公司年处" (18 chars),
+    start=0, end=18, 与 "有限公司" (start=0, end=16) 同样 start, 长度更长, 会错误胜出.
+    限制前缀 1-15 字符后, "处" 只能匹配 "年处" (start=16), 不会和 "有限公司" 竞争.
     """
     if not title:
         return None
     best = None
+    best_start = None
     for suffix in _ORG_SUFFIXES:
         # 短后缀: "处/局/站/院/队/村/镇/县/区" 前面不能是数字/中文数字
         # 例: 排除 "五处房产" (五处), "三局公司" (三局)
         # 注意: lookbehind 必须放在"处"前, 而不是字符类前!
         # 错误写法: (?<!X)[\u4e00-\u9fa5]+?处  → lookbehind 检查字符类起点
         # 正确写法: [\u4e00-\u9fa5]+?(?<!X)处  → lookbehind 检查"处"的前一个字符
+        # 关键修复 (id=665887): 短后缀前缀限制 1-15 字符, 避免跨越完整机构名
         if suffix in _SHORT_SUFFIXES:
             pattern = (
-                r"[\u4e00-\u9fa5（）()]{1,50}?"
+                r"[\u4e00-\u9fa5（）()]{1,15}?"
                 + r"(?<![一二三四五六七八九十\d])"
                 + re.escape(suffix)
             )
         else:
-            pattern = r"[\u4e00-\u9fa5（）()]{1,50}?" + re.escape(suffix)
+            # 常见后缀: 前缀限制 1-30 字符 (避免超长误匹配)
+            pattern = r"[\u4e00-\u9fa5（）()]{1,30}?" + re.escape(suffix)
         for m in re.finditer(pattern, title):
             end = m.end()
             # 后缀后紧跟机构续接字符 → 机构名尚未结束, 跳过
             if end < len(title) and title[end] in _ORG_CONTINUE_CHARS:
                 continue
             candidate = m.group()
-            if len(candidate) >= 2:
-                if not best or len(candidate) > len(best):
-                    best = candidate
+            start = m.start()
+            if len(candidate) < 2:
+                continue
+            # 关键修复: 优先选择位置最早的候选 (机构名通常在标题开头)
+            # 同位置时取最长的
+            if best is None or start < best_start or (start == best_start and len(candidate) > len(best)):
+                best = candidate
+                best_start = start
     return best
 
 
@@ -504,13 +522,18 @@ class BaseSpider(ABC):
             return True
         return False
 
-    def _get_proxies(self) -> dict:
-        """获取本请求要使用的代理 (如果启用)"""
+    def _get_proxies(self, force_new=False) -> dict:
+        """获取本请求要使用的代理 (如果启用)
+
+        force_new=True: 失败重试时强制换新IP, 等待时间更长 (最多15s)
+        """
         try:
             from bid_collector.utils.proxy import proxy_rotator
             if not proxy_rotator.is_enabled() or not self._use_proxy:
                 return {}
-            p = proxy_rotator.get_proxy()
+            # 重试时等待更长时间, 确保拿到新IP而非直连
+            wait_timeout = 15.0 if force_new else 8.0
+            p = proxy_rotator.get_proxy(force_new=force_new, wait_timeout=wait_timeout)
             if p:
                 self._current_proxy = p
                 return {"http": p.url, "https": p.url}
@@ -569,8 +592,11 @@ class BaseSpider(ABC):
         for attempt in range(MAX_RETRIES):
             if self._should_stop():
                 return None
+            proxies = {}
+            sess = None
             try:
-                proxies = self._get_proxies()
+                # 重试时强制换新IP (attempt > 0 或外部指定 force_new_proxy)
+                proxies = self._get_proxies(force_new=(attempt > 0 or force_new_proxy))
                 # 用代理时, 每次都创建独立 session 避免 cookie/连接池指纹
                 if proxies:
                     sess = requests.Session()
@@ -599,9 +625,11 @@ class BaseSpider(ABC):
                     resp.encoding = resp.apparent_encoding
 
                 # 遇到限流/被封的状态码: 标记代理失败并换新IP重试
-                if resp.status_code in (403, 429, 503):
-                    logger.warning(f"[{self.name}] HTTP {resp.status_code} (疑似被封), 换IP重试: {url[:80]}")
+                if resp.status_code in (400, 403, 429, 502, 503):
+                    logger.warning(f"[{self.name}] HTTP {resp.status_code} (疑似被封/限流), 换IP重试: {url[:80]}")
                     self._mark_proxy_failed()
+                    if attempt < MAX_RETRIES - 1:
+                        time.sleep(REQUEST_DELAY * (attempt + 1) * 2)  # 限流时翻倍延迟
                     continue
 
                 resp.raise_for_status()
@@ -615,6 +643,14 @@ class BaseSpider(ABC):
                 self._mark_proxy_failed()
                 if attempt < MAX_RETRIES - 1:
                     time.sleep(REQUEST_DELAY * (attempt + 1))
+            finally:
+                # 关闭代理专用 session 防止连接/内存泄漏
+                # (self.session 是共享的, 不能关闭)
+                if proxies and sess is not None and sess is not self.session:
+                    try:
+                        sess.close()
+                    except Exception:
+                        pass
         if last_err:
             logger.error(f"[{self.name}] 请求最终失败: {url[:80]}, 最后错误: {last_err}")
         return None
@@ -757,6 +793,17 @@ class BaseSpider(ABC):
                     logger.debug(
                         f"[{self.name}] 行业分类兜底: {ind!r} (项目: {title[:30]})"
                     )
+            else:
+                from bid_collector.db.enums import INDUSTRY_SET
+                current_ind = bid_data["industry"]
+                if current_ind not in INDUSTRY_SET:
+                    title_text = bid_data.get("title", "") or ""
+                    content_text = bid_data.get("content", "") or ""
+                    ind = classify_industry(title_text, content_text)
+                    logger.warning(
+                        f"[{self.name}] 行业值 '{current_ind!r}' 不在允许列表中, 已替换为 '{ind}' (项目: {title[:30]})"
+                    )
+                    bid_data["industry"] = ind
         except Exception as e:
             logger.debug(f"[{self.name}] 行业分类兜底失败 (忽略): {e}")
 
@@ -1205,7 +1252,7 @@ class BaseSpider(ABC):
 
             # 日期后过滤 (兜底, 防止 API 层不支持 start_date)
             if cutoff_date and items:
-                from datetime import datetime as _dt2
+                from datetime import datetime as _dt2, timedelta as _td
                 kept, dropped = [], 0
                 earliest_seen = None
                 for it in items:
@@ -1217,6 +1264,7 @@ class BaseSpider(ABC):
                     try:
                         pub_d = _dt2.strptime(pub_str, "%Y-%m-%d").date()
                     except (ValueError, TypeError):
+                        logger.debug(f"[{self.name}] 日期解析失败, 保留: {pub!r}")
                         kept.append(it)
                         continue
                     if earliest_seen is None or pub_d < earliest_seen:
@@ -1228,10 +1276,11 @@ class BaseSpider(ABC):
                 if dropped:
                     logger.info(f"[{self.name}] 第 {page} 页日期过滤: 丢弃 {dropped} 条 (< {cutoff_str})")
                 items = kept
-                # 列表按发布日期倒序, 若整页都早于 cutoff, 后续页可提前结束
                 if earliest_seen and earliest_seen < cutoff_date and not kept:
                     logger.info(f"[{self.name}] 第 {page} 页已全部早于 {cutoff_str}, 提前结束")
                     break
+                elif earliest_seen and earliest_seen < cutoff_date and kept:
+                    logger.info(f"[{self.name}] 第 {page} 页部分早于 {cutoff_str}, 继续采集")
 
             if not items:
                 logger.info(f"[{self.name}] 第 {page} 页无数据, 停止采集")

@@ -18,11 +18,14 @@ Type=simple
 # ==============================
 User=www
 Group=www
+# 默认路径: /www/wwwroot/bid_collector_app
+# 实际部署路径可在 /etc/systemd/system/bid-collector.service.d/override.conf 里覆盖
 WorkingDirectory=/www/wwwroot/bid_collector_app
 EnvironmentFile=/www/wwwroot/bid_collector_app/.env
 
 # 启动 gunicorn (用 venv 下的 gunicorn, 配置从 gunicorn_config.py 读)
 #   workers/threads/worker_class 在 gunicorn_config.py 里配置 (默认 4 workers × 8 threads gthread)
+#   accesslog/errorlog 走 stdout/stderr, 由 journal 统一收集 (避免 logs/ 权限问题)
 ExecStart=/www/wwwroot/bid_collector_app/venv/bin/gunicorn -c gunicorn_config.py wsgi:app
 
 # ============================================================
@@ -35,10 +38,9 @@ RestartSec=5
 # 防止 5 分钟内重启超过 10 次刷屏 (典型 "启动即崩" 故障)
 StartLimitBurst=10
 StartLimitIntervalSec=300
-# 持续 5 分钟无响应视为卡死, 强 kill 后重启
-#   注意: WatchdogSec=300 需要应用主动发 sd_notify WATCHDOG=1
-#   如果应用没实现 watchdog, 这行不会生效, 不会造成额外问题
-WatchdogSec=300
+# 注: 不要启用 WatchdogSec, gunicorn 应用没有 sd_notify 喂狗,
+#     启用 watchdog 会导致 5 分钟后 systemd 强制 SIGABRT 杀进程 (status=6/ABRT).
+#     改用 gunicorn 的 graceful_timeout + max_requests=0 (禁用 worker 自启) 保证稳定性.
 
 # 资源限制 (防止内存泄漏拖垮服务器)
 #   4 workers × ~500MB ≈ 2GB 起步, 留 4G 上限

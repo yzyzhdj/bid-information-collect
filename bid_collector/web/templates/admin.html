@@ -246,6 +246,12 @@
                             <option value="qhggzy">青海省公共资源交易平台</option>
                             <option value="ccgp_zcfg">中国政府采购网-政策法规</option>
                             <option value="gansu">甘肃经济信息网</option>
+                            <option value="gansu_nh">甘肃能化投招标信息</option>
+                            <option value="guangdong">广东省招标投标监管网</option>
+                            <option value="anhui">安徽省公共资源交易监管网</option>
+                            <option value="industry_news">行业新闻采集</option>
+                            <option value="fujian">福建省公共资源交易平台</option>
+                            <option value="jilin">吉林省公共资源交易中心</option>
                         </select>
                         <select id="logLevelFilter" onchange="filterLogs()" style="padding:4px 8px;border:1px solid #d1d5db;border-radius:6px;font-size:12px;">
                             <option value="">全部级别</option>
@@ -538,8 +544,23 @@ function adminHeaders() {
     return { 'X-Admin-Token': adminToken, 'Content-Type': 'application/json' };
 }
 
-async function apiGet(path) {
-    const res = await fetch(API_BASE + path, { headers: adminHeaders() });
+async function _parseApiResponse(res) {
+    // 先检查 Content-Type, 避免 nginx/Flask 错误页 (HTML) 导致 .json() 崩溃
+    // 典型场景: worker 重启/未就绪时请求被 nginx 代理到 502 Bad Gateway (HTML)
+    //          或后端 404 页面 (HTML)
+    const ctype = res.headers.get('content-type') || '';
+    if (!ctype.includes('application/json')) {
+        // 尝试读一小段 body 提示用户
+        let snippet = '';
+        try { snippet = (await res.text()).slice(0, 120); } catch (e) {}
+        const err = new Error(
+            `接口返回非 JSON 响应 (HTTP ${res.status}, ${ctype || 'no content-type'}): ${snippet || '(空响应)'}`
+        );
+        err.status = res.status;
+        err.contentType = ctype;
+        err.bodySnippet = snippet;
+        throw err;
+    }
     const data = await res.json();
     if (data.code === 401 || data.code === 403) {
         showLogin();
@@ -548,16 +569,16 @@ async function apiGet(path) {
     return data;
 }
 
+async function apiGet(path) {
+    const res = await fetch(API_BASE + path, { headers: adminHeaders() });
+    return _parseApiResponse(res);
+}
+
 async function apiPost(path, body = null) {
     const opts = { method: 'POST', headers: adminHeaders() };
     if (body) opts.body = JSON.stringify(body);
     const res = await fetch(API_BASE + path, opts);
-    const data = await res.json();
-    if (data.code === 401 || data.code === 403) {
-        showLogin();
-        return data;
-    }
-    return data;
+    return _parseApiResponse(res);
 }
 
 // 轻量 toast 通知 (success/error/info)
