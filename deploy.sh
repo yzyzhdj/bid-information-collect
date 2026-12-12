@@ -165,6 +165,49 @@ install_centos_chromium_deps() {
     success "Chromium 系统依赖安装完成"
 }
 
+# yum/rpmdb 不可用时的兜底: 手动下载 rpm 并解包, 绕过 rpm 数据库
+# 用法: install_chromium_libs_fallback
+install_chromium_libs_fallback() {
+    local SCRIPT="$PROJECT_DIR/install_chromium_libs_manual.py"
+    local LIB_DIR="$PROJECT_DIR/chromium-libs"
+    if [ ! -f "$SCRIPT" ]; then
+        warning "未找到 $SCRIPT, 无法使用手动安装兜底"
+        return 1
+    fi
+
+    info "手动安装 Chromium 共享库 (绕过 rpmdb)..."
+    PROJECT_DIR="$PROJECT_DIR" python "$SCRIPT"
+    if [ $? -ne 0 ]; then
+        error "手动安装 Chromium 共享库失败"
+        return 1
+    fi
+
+    # 写入 .env, 让服务启动时能找到这些库
+    if [ -f "$PROJECT_DIR/.env" ]; then
+        if grep -q "^LD_LIBRARY_PATH=" "$PROJECT_DIR/.env"; then
+            sed -i "s|^LD_LIBRARY_PATH=.*|LD_LIBRARY_PATH=$LIB_DIR|" "$PROJECT_DIR/.env"
+        else
+            echo "LD_LIBRARY_PATH=$LIB_DIR" >> "$PROJECT_DIR/.env"
+        fi
+        success "已写入 .env: LD_LIBRARY_PATH=$LIB_DIR"
+    fi
+
+    # 服务以 www 用户运行, 需确保 www 可读
+    if id www >/dev/null 2>&1; then
+        chown -R www:www "$LIB_DIR" 2>/dev/null
+        chmod -R a+rX "$LIB_DIR" 2>/dev/null
+    fi
+
+    # 再次自检
+    export LD_LIBRARY_PATH="$LIB_DIR"
+    if python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True); b.close(); p.stop()" >/dev/null 2>&1; then
+        success "Chromium 启动自检通过 (LD_LIBRARY_PATH=$LIB_DIR)"
+        return 0
+    fi
+    error "Chromium 仍无法启动, 请查看日志手动排查"
+    return 1
+}
+
 install_dependencies() {
     info "安装/更新依赖..."
     
@@ -230,6 +273,12 @@ install_dependencies() {
         else
             success "playwright 浏览器安装完成"
         fi
+
+        # 浏览器启动自检: 缺少系统共享库时 playwright 会在 launch() 阶段报错
+        if ! python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True); b.close(); p.stop()" >/dev/null 2>&1; then
+            warning "Chromium 启动自检失败, 尝试用手动方式补齐系统共享库..."
+            install_chromium_libs_fallback
+        fi
     else
         warning "未找到 requirements.txt，跳过依赖安装"
     fi
@@ -251,15 +300,24 @@ After=network.target mysqld.service
 
 [Service]
 Type=simple
-User=www-data
-Group=www-data
+User=www
+Group=www
 WorkingDirectory=$PROJECT_DIR
 Environment="PATH=$VENV_DIR/bin:/usr/local/bin:/usr/bin"
-ExecStart=$VENV_DIR/bin/python $PROJECT_DIR/bid_collector/web/app.py
+EnvironmentFile=$PROJECT_DIR/.env
+# Chromium 运行时共享库 (yum 不可用时由 install_chromium_libs_manual.py 解包到此处)
+# LD_LIBRARY_PATH 必须由动态链接器在进程启动前读取, 不能在 Python 运行时设置
+Environment=LD_LIBRARY_PATH=$PROJECT_DIR/chromium-libs
+ExecStart=$VENV_DIR/bin/gunicorn -c gunicorn_config.py wsgi:app
 Restart=always
 RestartSec=5
 StandardOutput=journal+console
 StandardError=journal+console
+# Playwright 需要写临时目录, 放开 PrivateTmp
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=$PROJECT_DIR/logs $PROJECT_DIR/data $PROJECT_DIR/.playwright-browsers
 
 [Install]
 WantedBy=multi-user.target

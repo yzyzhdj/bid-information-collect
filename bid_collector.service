@@ -22,6 +22,9 @@ Group=www
 # 实际部署路径可在 /etc/systemd/system/bid-collector.service.d/override.conf 里覆盖
 WorkingDirectory=/www/wwwroot/biaoxunmanage.pandaorder.cn
 EnvironmentFile=/www/wwwroot/biaoxunmanage.pandaorder.cn/.env
+# Chromium 运行时共享库 (yum 不可用时由 install_chromium_libs_manual.py 解包到此处)
+# LD_LIBRARY_PATH 必须由动态链接器在进程启动前读取, 不能在 Python 运行时设置
+Environment=LD_LIBRARY_PATH=/www/wwwroot/biaoxunmanage.pandaorder.cn/chromium-libs
 
 # 启动 gunicorn (用 venv 下的 gunicorn, 配置从 gunicorn_config.py 读)
 #   workers/threads/worker_class 在 gunicorn_config.py 里配置 (默认 4 workers × 8 threads gthread)
