@@ -477,7 +477,7 @@ class CcgpZcfgSpider(BaseSpider):
                 "original_url": resolved,
             })
         # 通用扩展名识别
-        ext_pattern = re.compile(r"\.(pdf|docx?|xlsx?|zip|rar|wps)$", re.I)
+        ext_pattern = re.compile(r"\.(pdf|docx?|xlsx?|zip|rar|7z|pptx?|wps|et|dps|csv|txt)(?:\?|$|#)", re.I)
         for a in soup.select("a[href]"):
             href = a.get("href", "")
             if ext_pattern.search(href):

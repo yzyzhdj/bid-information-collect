@@ -626,7 +626,48 @@ class GuangdongSpider(BaseSpider):
             result["win_amount"] = win_amount
         if supervise_dept:
             result["supervise_dept"] = supervise_dept
+
+        # 12. 附件: 从 content_html 中提取 PDF/Word/Excel 等链接
+        if content_html:
+            attachments = self._extract_attachments_from_html(content_html)
+            if attachments:
+                result["attachments"] = attachments
+
         return result
+
+    def _extract_attachments_from_html(self, html_str):
+        """从 content HTML 中提取附件链接 (PDF/Word/Excel/压缩包)"""
+        if not html_str:
+            return []
+        attachments = []
+        seen = set()
+        try:
+            soup = BeautifulSoup(html_str, "lxml")
+            for a in soup.find_all("a", href=True):
+                href = a["href"].strip()
+                if not href or href.startswith("#") or href.startswith("javascript:"):
+                    continue
+                if not any(href.lower().endswith(ext) for ext in
+                           [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".zip", ".rar", ".7z", ".ppt", ".pptx"]):
+                    continue
+                # 拼接相对路径
+                if href.startswith("//"):
+                    full_url = "https:" + href
+                elif href.startswith("http"):
+                    full_url = href
+                elif href.startswith("/"):
+                    full_url = "https://zbtb.gd.gov.cn" + href
+                else:
+                    from urllib.parse import urljoin
+                    full_url = urljoin("https://zbtb.gd.gov.cn/", href)
+                if full_url in seen:
+                    continue
+                seen.add(full_url)
+                name = a.get_text(strip=True) or full_url.split("/")[-1].split("?")[0] or "附件"
+                attachments.append({"url": full_url, "name": name[:200]})
+        except Exception as e:
+            logger.debug(f"[{self.name}] 提取附件失败: {e}")
+        return attachments
 
     def _build_structured_content(self, record):
         """根据 record 字段构造结构化内容 (兜底, 当 noticeContent 等字段为空时使用).

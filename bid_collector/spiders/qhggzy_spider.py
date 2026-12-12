@@ -298,14 +298,16 @@ class QhggzySpider(BaseSpider):
             else:
                 return {"_records": []}
 
+        # 附件提取必须在 clean_content 之前, 因为 clean_content 会删除 onclick 属性
+        # (青海附件用 onclick="ztbfjyz('/wzds/.../downloadZtbAttach.jspx?...')" 模式)
+        attachments = self._extract_attachments(soup, url)
+
         # 用 clean_content 提取 HTML 表格结构 (这是关键 - 保留 <table>)
+        # 注意: clean_content 会删除 onclick/onload 等事件属性, 所以附件提取要先做
         content_html = clean_content(text_div)
 
         # 同时提取纯文本用于预算/项目信息提取
         content_text = text_div.get_text("\n", strip=True)
-
-        # 附件 (青海常见 a[href$=.pdf|.doc|.docx|.xls|.xlsx|.zip|.rar])
-        attachments = self._extract_attachments(soup, url)
 
         return {
             "_records": [{
@@ -318,7 +320,13 @@ class QhggzySpider(BaseSpider):
         }
 
     def _extract_attachments(self, soup, url):
-        """提取页面中所有附件链接 (PDF/Word/Excel/压缩包)"""
+        """提取页面中所有附件链接 (PDF/Word/Excel/压缩包)
+
+        青海详情页附件常见形式:
+        1. <a href="/xxx/xxx.pdf">  相对路径
+        2. <a href="javascript:void(0);" onclick="ztbfjyz('/wzds/.../downloadZtbAttach.jspx?attachGuid=...', '', '')" title="xxx.pdf">
+           真实下载 URL 在 onclick 的 ztbfjyz() 第一个参数中
+        """
         attachments = []
         if not soup or not url:
             return attachments
@@ -327,35 +335,52 @@ class QhggzySpider(BaseSpider):
         skip_exts = (".css", ".js", ".png", ".jpg", ".jpeg", ".gif", ".ico", ".svg", ".woff")
 
         seen = set()
-        for a in soup.select("a[href]"):
-            href = a.get("href", "").strip()
-            if not href or href.startswith("#") or href.startswith("javascript:"):
-                continue
-            if any(href.lower().endswith(ext) for ext in skip_exts):
-                continue
+        # 匹配 onclick="ztbfjyz('/path/to/download?...', ...)" 中的 URL
+        onclick_re = re.compile(r"ztbfjyz\(\s*['\"]([^'\"]+)['\"]")
 
-            # 只收集可能含附件的扩展名
-            if not re.search(r"\.(pdf|docx?|xlsx?|zip|rar|7z|txt|csv)$", href, re.I):
+        for a in soup.find_all("a"):
+            href = a.get("href", "").strip()
+            text = a.get_text(strip=True)
+            title = a.get("title", "").strip()
+            name = title or text
+
+            # 方式1: 直接 href 中的文件链接
+            if href and not href.startswith("#") and not href.startswith("javascript:"):
+                if any(href.lower().endswith(ext) for ext in skip_exts):
+                    continue
+                if not re.search(r"\.(pdf|docx?|xlsx?|zip|rar|7z|txt|csv|pptx?|wps)(?:\?|$|#)", href, re.I):
+                    continue
+                if href.startswith("http"):
+                    att_url = href
+                elif href.startswith("//"):
+                    att_url = "https:" + href
+                elif href.startswith("/"):
+                    att_url = BASE_URL + href
+                else:
+                    att_url = BASE_URL + "/" + href
+            # 方式2: onclick="ztbfjyz('/path...', ...)" 中的下载链接
+            elif name and re.search(r"\.(pdf|docx?|xlsx?|zip|rar|7z|pptx?)(?:\?|$|#|[\s])", name, re.I):
+                onclick = a.get("onclick", "")
+                m = onclick_re.search(onclick)
+                if not m:
+                    continue
+                path = m.group(1)
+                if path.startswith("http"):
+                    att_url = path
+                elif path.startswith("/"):
+                    att_url = BASE_URL + path
+                else:
+                    att_url = BASE_URL + "/" + path
+            else:
                 continue
 
             # 去重
-            if href in seen:
+            if att_url in seen:
                 continue
-            seen.add(href)
+            seen.add(att_url)
 
-            # 转绝对 URL
-            if href.startswith("http"):
-                att_url = href
-            elif href.startswith("/"):
-                att_url = BASE_URL + href
-            else:
-                att_url = BASE_URL + "/" + href
-
-            # 去掉末尾的查询串作为文件名
-            name = a.get_text(strip=True) or href.split("/")[-1].split("?")[0] or "附件"
-            # 如果链接文本太短, 用 URL 末段作为名字
-            if len(name) < 2 or name == href:
-                name = href.split("/")[-1].split("?")[0] or "附件"
+            if not name or len(name) < 2:
+                name = att_url.split("/")[-1].split("?")[0] or "附件"
 
             attachments.append({
                 "url": att_url,
@@ -1006,7 +1031,10 @@ class QhggzySpider(BaseSpider):
             self._parse_rows(result, rows)
 
         # 2) 在每个段落(含 <p> / <div>)内查找 "label：value" 模式
+        # 关键: 跳过非叶子节点(避免外层 <tr>/<td>/<div> 与内层 <p> 重复匹配同一对 label-value)
         for tag in soup.find_all(["p", "div", "span", "li"]):
+            if tag.find(["p", "div", "span", "li"]):
+                continue
             text = tag.get_text(" ", strip=True).replace("\xa0", " ")
             if not text or len(text) > 800:
                 continue
@@ -1019,7 +1047,7 @@ class QhggzySpider(BaseSpider):
         return result
 
     def _parse_rows(self, result, rows):
-        """解析表格行, 支持 2列k-v 和 4列中标结果两种结构"""
+        """解析表格行, 支持 2列k-v / 4列中标结果 / 2列对比(招标人|代理机构) 三种结构"""
         if not rows:
             return
 
@@ -1048,6 +1076,16 @@ class QhggzySpider(BaseSpider):
             self._parse_bid_result_table(result, header_row, data_row)
             return
 
+        # 检测是否存在 "双列对比表格" (左:招标人/采购人, 右:招标代理机构/采购代理机构)
+        # 关键: 每行恰好 2 cell, 第 1 行左cell含"招标人/采购人", 第 1 行右cell含"代理机构"
+        # 这样可以正确拆分两列, 避免"联系人:孟老师 联系人:马女士"错位
+        if len(rows) >= 2 and all(len(r) == 2 for r in rows):
+            first_left, first_right = rows[0][0], rows[0][1]
+            if (any(kw in first_left for kw in ("招标人", "采购人", "采购单位"))
+                and any(kw in first_right for kw in ("招标代理机构", "采购代理机构", "代理机构"))):
+                self._parse_double_column_table(result, rows)
+                return
+
         # 默认: 2列k-v / 4列k-v 解析
         for cells in rows:
             for i in range(0, len(cells) - 1, 2):
@@ -1062,6 +1100,90 @@ class QhggzySpider(BaseSpider):
                 # 跳过 value 看起来也是 label 的情况 (如"中标人名称"|"联合体单位名称" header 配对)
                 if self._looks_like_label(value) and self._looks_like_label(label):
                     continue
+                self._map_table_kv(result, label, value)
+
+    def _parse_double_column_table(self, result, rows):
+        """解析 双列对比表格 (左:招标人/采购人, 右:招标代理机构/采购代理机构)
+
+        每行 2 cell, 第 1 cell 属 buyer, 第 2 cell 属 agent
+        每 cell 是 "label: value" 形式, 例如 "联系人:孟老师" / "电  话:0972-8516952"
+        """
+        if not rows:
+            return
+        for r in rows:
+            if len(r) != 2:
+                continue
+            left_cell, right_cell = r[0], r[1]
+            # 解析左cell 中的 "label: value" 喂给 _map_table_kv (kind=buyer)
+            self._parse_cell_kv(left_cell, result, kind="buyer")
+            # 解析右cell (kind=agent)
+            self._parse_cell_kv(right_cell, result, kind="agent")
+
+    def _parse_cell_kv(self, cell_text, result, kind="buyer"):
+        """解析 "label: value" 形式的 cell 文本, 按 kind 路由到 buyer/agent 字段
+
+        cell_text 样例: "联系人:孟老师" / "电  话:0972-8516952" / "招标人:民和县教育局"
+        """
+        if not cell_text:
+            return
+        # 先尝试用 "label：value" 模式切分
+        m = re.match(r"^([^：:]+)[：:]\s*(.+)$", cell_text)
+        if not m:
+            return
+        label = m.group(1).strip()
+        value = m.group(2).strip()
+        if not value or value in ("/", "-", "无", " "):
+            return
+        if len(value) > 200:
+            return
+
+        # 标签标准化: 去除中间多余空格 (如 "电    话" -> "电话")
+        label_norm = re.sub(r"\s+", "", label)
+        # 是否是"电话"类标签
+        is_phone = "电话" in label_norm or "电  话" in label or "电 话" in label
+
+        # 根据 kind 路由到标准字段
+        if kind == "buyer":
+            # 关键: 不要走 _map_table_kv 的"联系人"通用规则(它无视 kind),
+            # 否则会 set buyer_contact 多次/错位. 直接处理
+            if any(kw in label for kw in ("采购人", "招标人", "采购单位", "业主")):
+                if "buyer" not in result:
+                    result["buyer"] = value[:200]
+            elif "联系人" in label_norm or "联系人" in label:
+                # 已有则保留(避免重复)
+                if "buyer_contact" not in result or "联系人" not in result.get("buyer_contact", ""):
+                    if "buyer_contact" not in result:
+                        result["buyer_contact"] = f"联系人:{value}"[:300]
+            elif is_phone:
+                cur = result.get("buyer_contact")
+                if not cur:
+                    result["buyer_contact"] = f"电话:{value}"[:300]
+                elif "电话" not in cur:
+                    result["buyer_contact"] = (cur + f" 电话:{value}")[:300]
+            elif "地址" in label_norm or "地  址" in label:
+                if "buyer_address" not in result and len(value) >= 4:
+                    result["buyer_address"] = value[:200]
+            # 其他字段: 走通用 _map_table_kv
+            else:
+                self._map_table_kv(result, label, value)
+        else:  # agent
+            if any(kw in label for kw in ("采购代理机构", "招标代理机构", "代理机构", "代理")):
+                if "agent" not in result:
+                    v = re.split(r"[\s,，;；]+", value, maxsplit=1)[0].strip()
+                    if v and v not in ("/", "-", "无") and len(v) >= 2:
+                        result["agent"] = v[:200]
+            elif "联系人" in label_norm or "联系人" in label:
+                if "agent_contact" not in result or "联系人" not in result.get("agent_contact", ""):
+                    if "agent_contact" not in result:
+                        result["agent_contact"] = f"联系人:{value}"[:300]
+            elif is_phone:
+                cur = result.get("agent_contact")
+                if not cur:
+                    result["agent_contact"] = f"电话:{value}"[:300]
+                elif "电话" not in cur:
+                    result["agent_contact"] = (cur + f" 电话:{value}")[:300]
+            # 其他字段: 走通用 _map_table_kv
+            else:
                 self._map_table_kv(result, label, value)
 
     @staticmethod
@@ -1258,11 +1380,10 @@ class QhggzySpider(BaseSpider):
             return
 
         # 6) 联系人 (label 含 联系人 不含 代理)
+        # 关键: 已有联系人时不再 append, 避免"联系人:孟老师 联系人:孟老师"重复
         if "联系人" in label and "代理" not in label:
             if "buyer_contact" not in result:
                 result["buyer_contact"] = f"联系人:{value}"[:300]
-            elif "电话" not in result.get("buyer_contact", ""):
-                result["buyer_contact"] = (result["buyer_contact"] + f" 联系人:{value}")[:300]
             return
 
         # 7) 联系电话
@@ -1271,10 +1392,12 @@ class QhggzySpider(BaseSpider):
                 if "agent_contact" not in result:
                     result["agent_contact"] = f"电话:{value}"[:300]
             else:
-                if "buyer_contact" not in result:
+                # 已有 buyer_contact 但缺"电话"时, 才追加电话
+                cur = result.get("buyer_contact")
+                if not cur:
                     result["buyer_contact"] = f"电话:{value}"[:300]
-                elif "电话" not in result.get("buyer_contact", ""):
-                    result["buyer_contact"] = (result["buyer_contact"] + f" 电话:{value}")[:300]
+                elif "电话" not in cur:
+                    result["buyer_contact"] = (cur + f" 电话:{value}")[:300]
             return
 
         # 8) 代理机构

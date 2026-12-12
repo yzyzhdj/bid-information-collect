@@ -198,6 +198,10 @@ class GgzySpider(BaseSpider):
                     "content": None,
                     "transaction_result": None,
                     "sections": [],
+                    "province": province_text,
+                    "project_number": project_code,
+                    "source_platform": source_platform,
+                    "industry": industry_text,
                 })
             except Exception as e:
                 logger.error(f"[{self.name}] 解析列表项失败: {e}")
@@ -1164,7 +1168,10 @@ class GgzySpider(BaseSpider):
                 continue
 
             if not href.startswith("http"):
-                if href.startswith("/"):
+                if href.startswith("//"):
+                    # 协议相对 URL: //cdn.example.com/xxx.pdf
+                    href = "https:" + href
+                elif href.startswith("/"):
                     href = self.BASE_URL + href
                 else:
                     base = page_url.rsplit("/", 1)[0]

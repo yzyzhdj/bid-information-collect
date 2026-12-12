@@ -199,12 +199,85 @@ class JiangxiSpider(BaseSpider):
         if not text_div:
             return {"_records": []}
 
+        # 附件提取必须在 clean_content 之前, 因为 clean_content 会删除 onclick 属性
+        # (江西附件用 onclick="ztbfjyz('/XZEWB-FRONT/.../downloadztbattach?...')" 模式)
+        attachments = self._extract_attachments(soup, url)
+
         # 包装后清理
         content_html = clean_content(text_div)
 
         return {"_records": [{
             "content": content_html,
+            "attachments": attachments,
         }]}
+
+    def _extract_attachments(self, soup, page_url):
+        """提取附件链接.
+
+        江西详情页附件常见形式:
+        1. <a href="/xxx/xxx.pdf">  相对路径
+        2. <a href="http://...xxx.pdf">  绝对路径
+        3. <a href="//cdn.xxx.com/xxx.pdf">  协议相对
+        4. <a href="javascript:void(0);" onclick="ztbfjyz('/XZEWB-FRONT/.../downloadztbattach?attachGuid=...', '1', '1')" title="xxx.pdf">
+           真实下载 URL 在 onclick 的 ztbfjyz() 第一个参数中
+        """
+        attachments = []
+        seen = set()
+        from urllib.parse import urljoin, unquote
+        base_dir = page_url.rsplit("/", 1)[0] + "/" if page_url else None
+
+        ext_re = re.compile(
+            r"\.(?:pdf|docx?|xlsx?|zip|rar|7z|tar|gz|pptx?|wps|et|dps)(?:\?|$|#)",
+            re.I,
+        )
+        # 匹配 onclick="ztbfjyz('/path/to/download?...', ...)" 中的 URL
+        onclick_re = re.compile(r"ztbfjyz\(\s*['\"]([^'\"]+)['\"]")
+
+        for a in soup.find_all("a"):
+            href = a.get("href", "").strip()
+            text = a.get_text(strip=True)
+            title = a.get("title", "").strip()
+            name = title or text
+
+            # 方式1: 直接 href 中的文件链接
+            if href and not href.startswith("#") and not href.startswith("javascript:"):
+                if not ext_re.search(href):
+                    continue
+                if href.startswith("//"):
+                    full_url = "https:" + href
+                elif href.startswith("http"):
+                    full_url = href
+                elif href.startswith("/"):
+                    full_url = BASE_URL + href
+                elif base_dir:
+                    full_url = urljoin(base_dir, href)
+                else:
+                    full_url = BASE_URL + "/" + href
+            # 方式2: onclick="ztbfjyz('/path...', ...)" 中的下载链接
+            elif name and ext_re.search(name):
+                onclick = a.get("onclick", "")
+                m = onclick_re.search(onclick)
+                if not m:
+                    continue
+                path = m.group(1)
+                if path.startswith("http"):
+                    full_url = path
+                elif path.startswith("/"):
+                    full_url = BASE_URL + path
+                else:
+                    full_url = BASE_URL + "/" + path
+            else:
+                continue
+
+            if full_url in seen:
+                continue
+            seen.add(full_url)
+
+            if not name:
+                name = unquote(full_url.split("/")[-1].split("?")[0]) or "附件"
+            attachments.append({"url": full_url, "name": name[:200]})
+
+        return attachments
 
     # ----------------------------- 字段提取 -----------------------------
     def _extract_fields(self, text):
@@ -991,9 +1064,12 @@ class JiangxiSpider(BaseSpider):
                         records = detail.get("_records", [])
                         if not records:
                             continue
-                        for record in records:
-                            record = self._build_record(item, record.get("content", ""), cfg)
+                        for detail_record in records:
+                            record = self._build_record(item, detail_record.get("content", ""), cfg)
                             record["publish_date"] = self._parse_date(item.get("publish_date"))
+                            # 合并详情页提取的附件 (parse_detail 返回的 attachments 不能丢)
+                            if detail_record.get("attachments"):
+                                record["attachments"] = detail_record["attachments"]
                             if self.save_bid(record):
                                 total_saved += 1
                     except Exception as e:

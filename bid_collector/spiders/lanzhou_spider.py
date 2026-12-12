@@ -206,7 +206,7 @@ class LanzhouSpider(BaseSpider):
 
     # ========== 搜索API方式 ==========
 
-    def _search_api(self, categorynums, page=0, page_size=15):
+    def _search_api(self, categorynums, page=0, page_size=15, start_date=None):
         """调用搜索API获取列表数据"""
         union_conditions = []
         for cat in categorynums:
@@ -221,7 +221,7 @@ class LanzhouSpider(BaseSpider):
             "token": "",
             "pn": page * page_size,
             "rn": page_size,
-            "sdt": "",
+            "sdt": start_date or "",
             "edt": "",
             "wd": "",
             "inc_wd": "",
@@ -339,7 +339,7 @@ class LanzhouSpider(BaseSpider):
         return None
 
     def _download_pdf(self, file_url, project_id):
-        full_url = f"{MAIN_BASE}{file_url}"
+        full_url = self._build_full_url(file_url)
         try:
             resp = self.session.get(full_url, timeout=60, verify=False)
             if resp.status_code == 200 and (
@@ -355,6 +355,19 @@ class LanzhouSpider(BaseSpider):
         except Exception as e:
             logger.warning(f"[{self.name}] 下载PDF失败: {e}")
         return None
+
+    @staticmethod
+    def _build_full_url(file_url):
+        """拼接完整 URL, 兼容绝对路径/相对路径/协议相对 URL"""
+        if not file_url:
+            return ""
+        if file_url.startswith("//"):
+            # 协议相对 URL (//cdn.example.com/xxx.pdf) → 补 https:
+            return "https:" + file_url
+        if file_url.startswith("http://") or file_url.startswith("https://"):
+            return file_url
+        # 相对路径 → 拼 MAIN_BASE
+        return f"{MAIN_BASE}{file_url}"
 
     def _extract_pdf_text(self, pdf_path):
         with pdfplumber.open(pdf_path) as pdf:
@@ -568,7 +581,10 @@ class LanzhouSpider(BaseSpider):
             if not file_name or file_name in ["打印", "关闭", "下载", ""]:
                 continue
             if any(ext in href.lower() for ext in [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".rar", ".zip"]):
-                if href.startswith("/"):
+                # 协议相对 URL: //cdn.example.com/xxx.pdf
+                if href.startswith("//"):
+                    href = "https:" + href
+                elif href.startswith("/"):
                     href = f"https://lzggzyjy.lanzhou.gov.cn{href}"
                 elif not href.startswith("http"):
                     href = f"https://lzggzyjy.lanzhou.gov.cn{href}"
@@ -866,7 +882,7 @@ class LanzhouSpider(BaseSpider):
                             "section_content": "",
                         })
 
-                    original_url = f"{MAIN_BASE}{upload_file.get('url', '')}"
+                    original_url = self._build_full_url(upload_file.get("url", ""))
                     file_name = upload_file.get("name", f"{project_id}.pdf")
                     if not file_name.lower().endswith(".pdf"):
                         file_name += ".pdf"

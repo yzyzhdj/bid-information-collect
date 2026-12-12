@@ -694,7 +694,10 @@ class CcgpSpider(BaseSpider):
                 continue
 
             if not href.startswith("http"):
-                if href.startswith("/"):
+                if href.startswith("//"):
+                    # 协议相对 URL: //download.ccgp.gov.cn/xxx.pdf
+                    href = "https:" + href
+                elif href.startswith("/"):
                     href = "https://www.ccgp.gov.cn" + href
                 elif href.startswith("./"):
                     base = page_url.rsplit("/", 1)[0]

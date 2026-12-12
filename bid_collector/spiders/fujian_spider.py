@@ -618,7 +618,7 @@ class FujianSpider(BaseSpider):
                     for a in att:
                         url_a = a.get("URL") or a.get("url") or ""
                         name_a = a.get("NAME") or a.get("name") or unquote(url_a.split("/")[-1]) or "附件"
-                        if url_a and any(url_a.lower().endswith(ext) for ext in [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".zip", ".rar"]):
+                        if url_a and any(url_a.lower().endswith(ext) for ext in [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".zip", ".rar", ".7z", ".ppt", ".pptx"]):
                             attachments.append({"url": url_a, "name": name_a})
 
         # 正文提取联系人/联系方式 (复用 base 工具)
@@ -861,7 +861,7 @@ class FujianSpider(BaseSpider):
                     text = a.get_text(strip=True)
                     if href and any(
                         href.lower().endswith(ext) for ext in
-                        [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".zip", ".rar"]
+                        [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".zip", ".rar", ".7z", ".ppt", ".pptx"]
                     ):
                         # 拼接相对路径
                         if href.startswith("//"):
