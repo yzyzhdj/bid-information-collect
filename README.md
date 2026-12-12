@@ -54,15 +54,21 @@ pip install -r bid_collector/requirements.txt
 
 ### 3. 配置数据库
 
-编辑 `bid_collector/config.py`，修改数据库连接配置：
+在项目根目录创建 `.env` 文件，写入数据库与密钥配置（程序启动时自动加载）：
 
-```python
-MYSQL_HOST = "localhost"
-MYSQL_PORT = 3306
-MYSQL_USER = "root"
-MYSQL_PASSWORD = "your_password"
-MYSQL_DATABASE = "bid_data"
+```ini
+MYSQL_HOST=localhost
+MYSQL_PORT=3306
+MYSQL_USER=root
+MYSQL_PASSWORD=your_password
+MYSQL_DATABASE=bid_data
+
+# 代理IP Token (必填, 从 http://www.siyetian.com/member/whitelist.html 获取)
+PROXY_TOKEN=your_proxy_token
 ```
+
+> 密钥不再写死在 `bid_collector/config.py` 中，必须通过 `.env` 或环境变量提供。
+> `PROXY_TOKEN` 缺失时程序会直接报错退出。
 
 ### 4. 初始化数据库
 
@@ -110,7 +116,7 @@ python run.py --pages 10
 | MYSQL_HOST | MySQL主机 | localhost |
 | MYSQL_PORT | MySQL端口 | 3306 |
 | MYSQL_USER | MySQL用户名 | root |
-| MYSQL_PASSWORD | MySQL密码 | xiujun |
+| MYSQL_PASSWORD | MySQL密码 | 无 (须在 .env 中配置) |
 | MYSQL_DATABASE | 数据库名 | bid_data |
 
 ### 采集配置
@@ -184,7 +190,3 @@ GET /api/attachments/<att_id>/download
 2. 首次使用请先运行 `--init-db` 初始化数据库
 3. 定时采集模式会持续运行，按 Ctrl+C 可停止
 4. 附件默认存储在 `bid_collector/attachments/` 目录下
-
-## 许可证
-
-MIT License
