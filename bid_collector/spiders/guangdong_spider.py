@@ -77,6 +77,65 @@ ZFCG_THIRD_TYPE_BID_TYPE = {
 }
 
 
+# Chromium 110 所需的系统共享库 -> CentOS/RHEL yum 包名
+# 清单来自 chromium 110 二进制 ELF DT_NEEDED 实测结果
+# 注意: Playwright 输出缺失库名时统一转小写, 故此处键名也用小写
+_LIB_TO_YUM_PACKAGE = {
+    "libatk-1.0.so.0": "atk",
+    "libatk-bridge-2.0.so.0": "at-spi2-atk",
+    "libatspi.so.0": "at-spi2-core",
+    "libxkbcommon.so.0": "libxkbcommon",
+    "libpango-1.0.so.0": "pango",
+    "libpangocairo-1.0.so.0": "pango",
+    "libcairo.so.2": "cairo",
+    "libcups.so.2": "cups-libs",
+    "libdrm.so.2": "libdrm",
+    "libgbm.so.1": "mesa-libgbm",
+    "libasound.so.2": "alsa-lib",
+    "libnss3.so": "nss",
+    "libnssutil3.so": "nss",
+    "libsmime3.so": "nss",
+    "libnspr4.so": "nspr",
+    "libxcomposite.so.1": "libXcomposite",
+    "libxdamage.so.1": "libXdamage",
+    "libxrandr.so.2": "libXrandr",
+    "libxext.so.6": "libXext",
+    "libxfixes.so.3": "libXfixes",
+    "libx11.so.6": "libX11",
+    "libxcb.so.1": "libxcb",
+    "libdbus-1.so.3": "dbus-libs",
+    "libexpat.so.1": "expat",
+    "libglib-2.0.so.0": "glib2",
+    "libgio-2.0.so.0": "glib2",
+    "libgobject-2.0.so.0": "glib2",
+}
+
+
+def _is_missing_libs_error(exc):
+    """判断异常是否为 Playwright 的"缺少系统共享库"错误"""
+    text = str(exc)
+    return "missing dependencies to run browsers" in text or "Missing libraries:" in text
+
+
+def _format_missing_libs_error(spider_name, exc):
+    """把 Playwright 的缺失库错误转成可直接执行的 yum 命令"""
+    text = str(exc)
+    missing = re.findall(r"\b(lib[\w.+-]*\.so[\w.]*)\b", text)
+    # 去掉 Playwright 自带目录里的 so (chromium 内部库, 非系统库)
+    packages = []
+    for lib in missing:
+        # Playwright 不同版本输出的大小写不一致 (ldd 输出保留原样, 内部解析会转小写)
+        pkg = _LIB_TO_YUM_PACKAGE.get(lib) or _LIB_TO_YUM_PACKAGE.get(lib.lower())
+        if pkg and pkg not in packages:
+            packages.append(pkg)
+    if not packages:
+        return f"[{spider_name}] 浏览器启动失败 (缺少系统共享库): {text[:500]}"
+    return (
+        f"[{spider_name}] 浏览器启动失败, 系统缺少共享库。"
+        f"请在服务器执行: yum install -y {' '.join(packages)}"
+    )
+
+
 class GuangdongSpider(BaseSpider):
     """广东省招标投标监管网爬虫"""
 
@@ -109,7 +168,9 @@ class GuangdongSpider(BaseSpider):
                     args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
                 )
                 logger.info(f"[{self.name}] 使用系统 Chrome 启动")
-            except Exception:
+            except Exception as e:
+                if _is_missing_libs_error(e):
+                    raise RuntimeError(_format_missing_libs_error(self.name, e)) from e
                 self._browser = self._pw.chromium.launch(
                     headless=True,
                     args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],

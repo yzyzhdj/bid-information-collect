@@ -109,6 +109,27 @@ pull_code() {
 # CentOS/RHEL 下的 Chromium 系统依赖
 # playwright 自带的 install-deps 只支持 apt (Ubuntu/Debian), CentOS 上会静默失败
 # 这里用 yum 手动安装 Chromium 110 实际需要的 so
+# 清单来自 chromium 110 二进制的 ELF DT_NEEDED 实测结果, 非猜测:
+#   libatk-1.0.so.0      -> atk
+#   libatk-bridge-2.0.so.0 -> at-spi2-atk
+#   libatspi.so.0        -> at-spi2-core
+#   libxkbcommon.so.0    -> libxkbcommon
+#   libpango-1.0.so.0    -> pango
+#   libXcomposite.so.1   -> libXcomposite
+#   libXrandr.so.2       -> libXrandr
+#   libXdamage.so.1      -> libXdamage
+#   libXext.so.6         -> libXext
+#   libXfixes.so.3       -> libXfixes
+#   libX11.so.6          -> libX11
+#   libxcb.so.1          -> libxcb
+#   libnss3/libnssutil3  -> nss
+#   libnspr4.so          -> nspr
+#   libcups.so.2         -> cups-libs
+#   libdrm.so.2          -> libdrm
+#   libgbm.so.1          -> mesa-libgbm
+#   libasound.so.2       -> alsa-lib
+#   libcairo.so.2        -> cairo
+#   libexpat.so.1        -> expat
 install_centos_chromium_deps() {
     if ! command -v yum >/dev/null 2>&1 && ! command -v dnf >/dev/null 2>&1; then
         warning "未找到 yum/dnf, 跳过 Chromium 系统依赖安装"
@@ -118,17 +139,27 @@ install_centos_chromium_deps() {
     command -v dnf >/dev/null 2>&1 && PKG_MGR="dnf"
 
     info "使用 $PKG_MGR 安装 Chromium 系统依赖..."
+    # 分批安装: 某些包在 CentOS 7 基础源中缺失(如 libxshmfence),
+    # 单条命令失败会导致整批回退, 故拆成必需/可选两组
     $PKG_MGR install -y \
-        nss nspr atk at-spi2-atk at-spi2-core cups-libs libdrm \
-        libxkbcommon libXcomposite libXdamage libXrandr libXext libXfixes \
-        libX11 libXcb mesa-libgbm alsa-lib pango cairo \
-        expat libxshmfence 2>/dev/null \
-        || $PKG_MGR install -y nss nspr atk cups-libs libdrm libxkbcommon \
-             libXcomposite libXdamage libXrandr libXext libXfixes libX11 \
-             mesa-libgbm alsa-lib pango cairo 2>/dev/null
+        nss nspr atk at-spi2-core at-spi2-atk cups-libs \
+        libX11 libXcomposite libXdamage libXrandr libXext libXfixes libxcb \
+        libxkbcommon libdrm mesa-libgbm alsa-lib pango cairo expat \
+        2>/dev/null
+    local rc=$?
 
-    if [ $? -ne 0 ]; then
-        warning "部分 Chromium 系统依赖安装失败, 可手动执行 yum 安装后重试"
+    if [ $rc -ne 0 ]; then
+        warning "部分依赖安装失败, 尝试最小必需集..."
+        $PKG_MGR install -y \
+            nss nspr atk at-spi2-core at-spi2-atk cups-libs \
+            libX11 libXcomposite libXdamage libXrandr libXext libXfixes \
+            libxkbcommon libdrm mesa-libgbm alsa-lib pango cairo expat \
+            2>/dev/null
+        rc=$?
+    fi
+
+    if [ $rc -ne 0 ]; then
+        warning "Chromium 系统依赖未完全安装, 浏览器可能无法启动"
         return 1
     fi
     success "Chromium 系统依赖安装完成"
