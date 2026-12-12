@@ -162,20 +162,7 @@ class GuangdongSpider(BaseSpider):
             return
         self._pw = self._start_playwright()
         try:
-            try:
-                self._browser = self._pw.chromium.launch(
-                    headless=True, channel="chrome",
-                    args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
-                )
-                logger.info(f"[{self.name}] 使用系统 Chrome 启动")
-            except Exception as e:
-                if _is_missing_libs_error(e):
-                    raise RuntimeError(_format_missing_libs_error(self.name, e)) from e
-                self._browser = self._pw.chromium.launch(
-                    headless=True,
-                    args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
-                )
-                logger.info(f"[{self.name}] 使用 chromium 启动")
+            self._browser = self._launch_browser()
             ctx = self._browser.new_context(
                 user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
@@ -189,6 +176,32 @@ class GuangdongSpider(BaseSpider):
         except Exception:
             # 浏览器启动失败时回收已拉起的驱动, 避免重试堆积 node 进程
             self._close_browser()
+            raise
+
+    def _launch_browser(self):
+        """启动浏览器.
+
+        优先用系统 Chrome (channel="chrome"), 没有则回落到 playwright 自带的 chromium.
+        两条路径都要把"缺少系统共享库"错误翻译成可执行的 yum 命令, 否则用户只看到
+        一堆 "Missing libraries" 而不知道该装什么包。
+        """
+        args = ["--disable-blink-features=AutomationControlled", "--no-sandbox"]
+        try:
+            browser = self._pw.chromium.launch(headless=True, channel="chrome", args=args)
+            logger.info(f"[{self.name}] 使用系统 Chrome 启动")
+            return browser
+        except Exception as e:
+            if _is_missing_libs_error(e):
+                raise RuntimeError(_format_missing_libs_error(self.name, e)) from e
+            logger.info(f"[{self.name}] 系统 Chrome 不可用 ({str(e)[:120]}), 改用 chromium")
+
+        try:
+            browser = self._pw.chromium.launch(headless=True, args=args)
+            logger.info(f"[{self.name}] 使用 chromium 启动")
+            return browser
+        except Exception as e:
+            if _is_missing_libs_error(e):
+                raise RuntimeError(_format_missing_libs_error(self.name, e)) from e
             raise
 
     def _start_playwright(self):
@@ -211,8 +224,9 @@ class GuangdongSpider(BaseSpider):
                     hint.append(f"PLAYWRIGHT_BROWSERS_PATH 指向的目录不存在: {browsers_path}")
                 elif not os.listdir(browsers_path):
                     hint.append(f"PLAYWRIGHT_BROWSERS_PATH 目录为空 (浏览器未安装): {browsers_path}")
-            hint.append("请在服务器上执行: python -m playwright install chromium")
-            hint.append("若为缺少系统依赖, 执行: python -m playwright install-deps chromium")
+            hint.append("请在服务器上执行: bash setup_chromium_server.sh (装共享库+浏览器+自检)")
+            hint.append("或分步执行: python -m playwright install chromium")
+            hint.append("注意: playwright install-deps 仅支持 apt, CentOS 上无效")
             msg = (
                 f"[{self.name}] Playwright 驱动握手失败 (node 驱动未能启动或浏览器未安装)。"
                 f"排查: {'; '.join(hint)}"
