@@ -15,11 +15,18 @@ urllib3>=2.5,<3.0
 beautifulsoup4>=4.12,<5.0
 lxml>=5.0,<7.0
 soupsieve>=2.5,<3.0
-playwright==1.60.0
-# greenlet 必须与 playwright 1.60.0 兼容; 3.2.x 已验证可用。
-# 固定版本, 避免 pip install -r 时升级到未验证版本导致 Playwright 驱动握手失败
-greenlet==3.2.5
-pyee>=13.0,<14.0
+# playwright 版本与服务器 glibc 强相关, 不可随意升级!
+# 生产服务器为 CentOS 7 (glibc 2.17 / GCC 4.8):
+#   - playwright 1.30.0 内置 node 16.18.0  -> 最高需 GLIBC_2.17, CXXABI_1.3.5  ✅
+#   - playwright 1.30.0 配套 Chromium 110   -> 最高需 GLIBC_2.17                ✅
+#   - playwright 1.38+ 内置 node 18.x       -> 需 GLIBC_2.28 + CXXABI_1.3.11    ❌ 驱动无法启动
+#   - playwright 1.60.0 内置 node 20.x/22.x  -> 需 GLIBC_2.28+                 ❌ 驱动无法启动
+# 表现为 "node: version `GLIBC_2.28' not found", 随后 Python 侧抛
+# AttributeError: 'PlaywrightContextManager' object has no attribute '_playwright'
+playwright==1.30.0
+# playwright 1.30.0 精确依赖以下两个版本, 不可改动 (pip 会按 Requires-Dist 校验)
+greenlet==2.0.1
+pyee==9.0.4
 
 # ===== 数据库 =====
 PyMySQL>=1.1,<2.0

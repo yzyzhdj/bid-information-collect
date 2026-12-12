@@ -106,6 +106,34 @@ pull_code() {
 }
 
 # 安装依赖
+# CentOS/RHEL 下的 Chromium 系统依赖
+# playwright 自带的 install-deps 只支持 apt (Ubuntu/Debian), CentOS 上会静默失败
+# 这里用 yum 手动安装 Chromium 110 实际需要的 so
+install_centos_chromium_deps() {
+    if ! command -v yum >/dev/null 2>&1 && ! command -v dnf >/dev/null 2>&1; then
+        warning "未找到 yum/dnf, 跳过 Chromium 系统依赖安装"
+        return 1
+    fi
+    local PKG_MGR="yum"
+    command -v dnf >/dev/null 2>&1 && PKG_MGR="dnf"
+
+    info "使用 $PKG_MGR 安装 Chromium 系统依赖..."
+    $PKG_MGR install -y \
+        nss nspr atk at-spi2-atk at-spi2-core cups-libs libdrm \
+        libxkbcommon libXcomposite libXdamage libXrandr libXext libXfixes \
+        libX11 libXcb mesa-libgbm alsa-lib pango cairo \
+        expat libxshmfence 2>/dev/null \
+        || $PKG_MGR install -y nss nspr atk cups-libs libdrm libxkbcommon \
+             libXcomposite libXdamage libXrandr libXext libXfixes libX11 \
+             mesa-libgbm alsa-lib pango cairo 2>/dev/null
+
+    if [ $? -ne 0 ]; then
+        warning "部分 Chromium 系统依赖安装失败, 可手动执行 yum 安装后重试"
+        return 1
+    fi
+    success "Chromium 系统依赖安装完成"
+}
+
 install_dependencies() {
     info "安装/更新依赖..."
     
@@ -120,31 +148,16 @@ install_dependencies() {
     pip install --upgrade pip
     
     if [ -f "$REQUIREMENTS_FILE" ]; then
-        # 关键步骤: 安装 greenlet 的预编译版本, 避免从源码编译
-        # 降级策略: 3.2.5 → 3.1.0 → 2.0.2
+        # 关键步骤: greenlet 必须精确匹配 playwright 1.30.0 要求的 ==2.0.1
+        # playwright 1.30.0 的 Requires-Dist 为 greenlet(==2.0.1), 版本不一致会导致 pip 反复重解析
         info "安装 greenlet (预编译 wheel 版本)..."
-        pip install --only-binary :all: greenlet==3.2.5
-        
+        pip install --only-binary :all: greenlet==2.0.1
         if [ $? -ne 0 ]; then
-            warning "greenlet 3.2.5 安装失败, 尝试降级到 3.1.0..."
-            pip install --only-binary :all: greenlet==3.1.0
-            
-            if [ $? -ne 0 ]; then
-                warning "greenlet 3.1.0 安装失败, 尝试降级到 2.0.2..."
-                pip install --only-binary :all: greenlet==2.0.2
-                
-                if [ $? -ne 0 ]; then
-                    error "greenlet 安装失败"
-                    exit 1
-                fi
-                success "greenlet 2.0.2 安装成功"
-            else
-                success "greenlet 3.1.0 安装成功"
-            fi
-        else
-            success "greenlet 3.2.5 安装成功"
+            error "greenlet 2.0.1 安装失败 (playwright 1.30.0 强依赖该版本)"
+            exit 1
         fi
-        
+        success "greenlet 2.0.1 安装成功"
+
         # 安装其他依赖 (复用已安装的 greenlet)
         info "安装其他依赖..."
         pip install -r "$REQUIREMENTS_FILE"
@@ -160,13 +173,26 @@ install_dependencies() {
         export PLAYWRIGHT_BROWSERS_PATH
         mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
         info "安装 playwright 浏览器 (路径: $PLAYWRIGHT_BROWSERS_PATH)..."
+
+        # 校验: playwright 内置 node 驱动能否在当前 glibc 上启动
+        # node 一旦因 glibc 缺失而无法启动, Python 侧只会抛
+        # AttributeError: 'PlaywrightContextManager' object has no attribute '_playwright'
+        # 这里真正拉起一次驱动做自检, 避免装完才发现驱动跑不起来
+        if ! python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); p.stop()" >/dev/null 2>&1; then
+            error "playwright 驱动无法启动 (node 二进制与当前 glibc 不兼容)."
+            error "  playwright 1.30.0 内置 node 16.18.0, 要求 glibc >= 2.17."
+            error "  若已升级到 1.38+, 请降级: pip install playwright==1.30.0 greenlet==2.0.1 pyee==9.0.4"
+            exit 1
+        fi
+        success "playwright 驱动自检通过"
+
         python -m playwright install chromium
         if [ $? -ne 0 ]; then
-            warning "playwright 浏览器安装失败，尝试安装系统依赖后重试..."
-            python -m playwright install-deps chromium
+            warning "playwright 浏览器安装失败, 尝试安装系统依赖后重试..."
+            install_centos_chromium_deps
             python -m playwright install chromium
             if [ $? -ne 0 ]; then
-                warning "playwright 浏览器安装失败，广东采集器将无法工作"
+                warning "playwright 浏览器安装失败, 广东采集器将无法工作"
             else
                 success "playwright 浏览器安装完成"
             fi
