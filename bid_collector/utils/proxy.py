@@ -19,7 +19,7 @@ from bid_collector.config import (
     PROXY_API_URL, PROXY_TOKEN, PROXY_TYPE,
     PROXY_POOL_SIZE, PROXY_FETCH_COUNT, PROXY_REFRESH_INTERVAL,
     PROXY_ROTATE_STRATEGY, PROXY_TEST_URL,
-    PROXY_TIMEOUT,
+    PROXY_TIMEOUT, PROXY_SPIDERS,
 )
 
 
@@ -405,6 +405,8 @@ class ProxyRotator:
                 "strategy": PROXY_ROTATE_STRATEGY,
                 "timeout": PROXY_TIMEOUT,
                 "test_url": PROXY_TEST_URL,
+                # 走代理的采集器 key 列表 (空=全部; guangdong 用 Playwright 不经代理池)
+                "proxy_spiders": [s.strip() for s in PROXY_SPIDERS.split(",") if s.strip()],
             }
         }
 

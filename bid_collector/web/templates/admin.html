@@ -477,9 +477,9 @@
                 <button class="btn btn-warning" onclick="testFetchGgzy()">🚀 试采 ggzy 1页</button>
                 <label style="font-size:12px;color:#6b7280;margin-left:auto;">轮换策略:</label>
                 <select id="proxyStrategySelect" onchange="setProxyStrategy()" style="padding:4px 8px;border:1px solid #d1d5db;border-radius:4px;font-size:12px;">
-                    <option value="per_request">每个请求都换 (推荐)</option>
+                    <option value="per_request">每个请求都换</option>
                     <option value="per_page">每页换一次</option>
-                    <option value="per_session">失败才换</option>
+                    <option value="per_session">失败才换 (默认, 最省IP)</option>
                 </select>
                 <label style="font-size:12px;color:#6b7280;">每次拉取:</label>
                 <select id="proxyFetchCountSelect" onchange="setProxyFetchCount()" style="padding:4px 8px;border:1px solid #d1d5db;border-radius:4px;font-size:12px;">
@@ -514,8 +514,8 @@
             </div>
 
             <div style="margin-bottom:12px;padding:10px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;font-size:12px;color:#0369a1;">
-                <strong>💡 工作原理：</strong>启用后, 所有采集器（ggzy/ccgp/lanzhou/jiangxi/qhggzy）的 HTTP 请求都会通过代理IP池发出。
-                每次拉取 <span id="proxyFetchCountDisp">1</span> 个IP, 池中IP全部用完后才拉取新IP; 或每隔 <span id="proxyRefreshInt">300</span> 秒定时补充。某个IP连续失败3次自动冷却5分钟。
+                <strong>💡 工作原理：</strong>启用后, 以下采集器（<span id="proxySpidersDisp">ggzy/ccgp/...</span>）的 HTTP 请求都会通过代理IP池发出; 广东(guangdong)为浏览器自动化采集, 不经代理池。
+                每次拉取 <span id="proxyFetchCountDisp">1</span> 个IP, 池中IP全部用完后才拉取新IP, 或每隔 <span id="proxyRefreshInt">300</span> 秒定时补充; 默认策略"失败才换", 一个IP一直用到失败才自动冷却5分钟并换新IP, 最省IP。
                 <br><strong>注意：</strong>需先在 <a href="http://www.siyetian.com/member/whitelist.html" target="_blank" style="color:#0ea5e9;">siyetian.com/member/whitelist.html</a> 把服务器IP加白名单。
             </div>
 
@@ -1251,8 +1251,13 @@ async function loadProxyStatus() {
         document.getElementById('proxyPoolCount').textContent = d.pool_size;
         document.getElementById('proxyStatusTag').textContent = enabled ? '已启用' : '未启用';
         document.getElementById('proxyStatusTag').style.color = enabled ? '#10b981' : '#9ca3af';
-        document.getElementById('proxyRefreshInt').textContent = d.config.refresh_interval;
+        const elRefreshInt = document.getElementById('proxyRefreshInt');
+        if (elRefreshInt) elRefreshInt.textContent = d.config.refresh_interval;
         document.getElementById('proxyStrategySelect').value = d.strategy;
+        // 走代理的采集器列表 (后端动态返回, 避免前端写死漏项; 兼容旧后端无此字段)
+        const spList = (d.config.proxy_spiders || []);
+        const elSpiders = document.getElementById('proxySpidersDisp');
+        if (elSpiders) elSpiders.textContent = spList.length ? spList.join('/') : '全部采集器';
         // fetch_count 显示
         const fc = d.config.fetch_count || 1;
         document.getElementById('proxyFetchCountDisp').textContent = fc;

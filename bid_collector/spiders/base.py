@@ -6,8 +6,28 @@ from datetime import datetime
 import requests
 from abc import ABC, abstractmethod
 from loguru import logger
-from bid_collector.config import HEADERS, REQUEST_DELAY, REQUEST_TIMEOUT, MAX_RETRIES, ATTACHMENT_DIR, ATTACHMENT_EXTENSIONS
+from bid_collector.config import HEADERS, REQUEST_DELAY, REQUEST_TIMEOUT, MAX_RETRIES, ATTACHMENT_DIR, ATTACHMENT_EXTENSIONS, PROXY_SPIDERS
 from bid_collector.db.mysql_helper import db_manager
+
+
+def _spider_key_from_class(cls) -> str:
+    """采集器类名 -> main.py SPIDERS 注册表 key
+
+    CcgpSpider -> ccgp, CcgpZcfgSpider -> ccgp_zcfg,
+    GansuNhSpider -> gansu_nh, IndustryNewsSpider -> industry_news
+    """
+    name = cls.__name__
+    if name.endswith("Spider"):
+        name = name[:-len("Spider")]
+    name = re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+    return name
+
+
+# 启用代理的采集器集合 (None=全部; PROXY_SPIDERS 留空表示全部)
+_proxy_spider_cfg = PROXY_SPIDERS.strip()
+PROXY_SPIDER_SET = None if not _proxy_spider_cfg else {
+    s.strip() for s in _proxy_spider_cfg.split(",") if s.strip()
+}
 
 
 def _decode_html_entities(text):
@@ -511,8 +531,10 @@ class BaseSpider(ABC):
         self.stop_check = None
         # 当前正在使用的代理 (用于失败时 mark_failed)
         self._current_proxy = None
-        # 是否对本采集器启用代理
-        self._use_proxy = True
+        # 是否对本采集器启用代理 (由 PROXY_SPIDERS 白名单控制; 留空=全部启用)
+        spider_key = _spider_key_from_class(type(self))
+        self._use_proxy = PROXY_SPIDER_SET is None or spider_key in PROXY_SPIDER_SET
+        self.spider_key = spider_key
         # 记录本采集器代理使用统计
         self._proxy_success = 0
         self._proxy_fail = 0

@@ -14,7 +14,7 @@ NC='\033[0m' # No Color
 
 # 配置参数
 APP_NAME="bid-collector"
-PROJECT_DIR="/opt/bid_collector"
+PROJECT_DIR="/www/wwwroot/biaoxunmanage.pandaorder.cn"
 GIT_REPO="https://gitee.com/dianqijun/bid-information-collector.git"
 VENV_DIR="$PROJECT_DIR/venv"
 REQUIREMENTS_FILE="$PROJECT_DIR/bid_collector/requirements.txt"

@@ -65,8 +65,48 @@ class CcgpSpider(BaseSpider):
         "zbgg_df": "中标公告",
     }
 
+    # 进程级记忆: 一旦确认 WAF 拦截 HTTPS, 后续所有采集轮次/分类直接走 HTTP,
+    # 避免每个分类第一次请求都白等 3 次 403 重试 (约 18 秒)
+    _https_blocked = False
+
     def __init__(self):
         super().__init__(self.SOURCE)
+        # www.ccgp.gov.cn 部署在网宿 CDN, WAF 会对被标记 IP 的 HTTPS 请求直接
+        # 返回 403 (响应头 Ws-Action: bot), 而 80 端口 HTTP 回源请求可正常访问.
+        # 首次 HTTPS 失败后自动降级 HTTP 并记忆; 也可用环境变量 CCGP_FORCE_HTTP=1
+        # 强制全程 HTTP, 跳过探测.
+        self._prefer_http = (
+            os.getenv("CCGP_FORCE_HTTP", "0") == "1" or CcgpSpider._https_blocked
+        )
+        if self._prefer_http and not CcgpSpider._https_blocked:
+            logger.info("[ccgp] CCGP_FORCE_HTTP=1, 全程使用 HTTP 访问")
+
+    @staticmethod
+    def _to_http(url):
+        """将 www.ccgp.gov.cn 的 HTTPS 链接转为 HTTP (其他域名原样返回)"""
+        if url and url.startswith("https://www.ccgp.gov.cn"):
+            return "http://www.ccgp.gov.cn" + url[len("https://www.ccgp.gov.cn"):]
+        return url
+
+    def _request_auto_http(self, url):
+        """请求 ccgp 页面, HTTPS 被 WAF 拦截时自动降级 HTTP.
+
+        第一次降级成功后置 _prefer_http, 后续请求直接走 HTTP,
+        避免每页/每条详情都重复 3 次 403 重试的开销.
+        """
+        if self._prefer_http:
+            return self.request(self._to_http(url))
+        html = self.request(url)
+        if html is None:
+            http_url = self._to_http(url)
+            if http_url != url:
+                logger.info(f"[ccgp] HTTPS 请求失败, 降级 HTTP 重试: {http_url[:90]}")
+                html = self.request(http_url)
+                if html is not None:
+                    self._prefer_http = True
+                    CcgpSpider._https_blocked = True
+                    logger.info("[ccgp] HTTPS 被 WAF 拦截(403 bot), 后续请求自动切换为 HTTP")
+        return html
 
     def fetch_list(self, page=1, **kwargs):
         category = kwargs.get("category", "gkzb")
@@ -75,12 +115,12 @@ class CcgpSpider(BaseSpider):
             url = base_url
         else:
             url = base_url + f"index_{page - 1}.htm"
-        return self.request(url)
+        return self._request_auto_http(url)
 
     def fetch_detail(self, url):
         if url and not url.startswith("http"):
             url = "https://www.ccgp.gov.cn" + url.lstrip("./")
-        return self.request(url)
+        return self._request_auto_http(url)
 
     def parse_list(self, html):
         if not html:

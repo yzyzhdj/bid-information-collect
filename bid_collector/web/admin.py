@@ -199,8 +199,8 @@ def list_api_keys():
         rows = db_manager.query_all(
             "SELECT k.id, k.name, k.description, k.key_prefix, k.rate_limit, "
             "k.is_active, k.expires_at, k.created_at, k.updated_at "
-            "FROM api_keys k ORDER BY k.created_at DESC LIMIT %s OFFSET %s",
-            (page_size, offset),
+            "FROM api_keys k ORDER BY k.created_at DESC "
+            f"LIMIT {int(page_size)} OFFSET {int(offset)}"
         )
 
         items = [_serialize_row(row) for row in rows]
@@ -403,8 +403,9 @@ def get_api_key_logs(key_id):
         offset = (page - 1) * page_size
         logs = db_manager.query_all(
             "SELECT id, endpoint, ip_address, requested_at FROM api_request_logs "
-            "WHERE key_id = %s ORDER BY requested_at DESC LIMIT %s OFFSET %s",
-            (key_id, page_size, offset),
+            "WHERE key_id = %s ORDER BY requested_at DESC "
+            f"LIMIT {int(page_size)} OFFSET {int(offset)}",
+            (key_id,),
         )
 
         items = [_serialize_row(log) for log in logs]

@@ -55,6 +55,7 @@ class SpiderTaskManager:
         self._scheduler_lock = threading.Lock()
         self._realtime_logs = []
         self._logs_lock = threading.Lock()
+        self._proxy_auto_enabled = False  # 追踪代理是否由定时采集自动开启（用于结束后自动关闭）
         self._init_tasks()
         # 内存监控线程 (每5分钟记录一次, 排查 MemoryMax OOM kill)
         self._mem_monitor_thread = threading.Thread(target=self._mem_monitor_loop, daemon=True)
@@ -270,6 +271,9 @@ class SpiderTaskManager:
         if cleaned:
             logger.warning(f"[Task] start_all 前清理了 {len(cleaned)} 个卡死任务: {cleaned}")
 
+        # 定时采集启动前自动启用代理 (如果配置中代理可用)
+        self._auto_enable_proxy()
+
         results = []
         targets = list(self._tasks.keys())
         if spiders:
@@ -408,7 +412,39 @@ class SpiderTaskManager:
             return False, "定时任务未在运行"
 
         self._scheduler_running = False
+        # 手动停止定时任务时, 如果代理是自动开启的, 也一并关闭
+        self._auto_disable_proxy()
         return True, "定时任务已停止"
+
+    def _auto_enable_proxy(self):
+        """采集开始前自动启用代理 (仅限配置中代理可用时)"""
+        try:
+            from bid_collector.config import PROXY_TOKEN
+            if not PROXY_TOKEN:
+                return  # 未配置代理 token, 跳过
+            from bid_collector.utils.proxy import proxy_rotator
+            if not proxy_rotator.is_enabled():
+                proxy_rotator.enable()
+                self._proxy_auto_enabled = True
+                logger.info("[Proxy] 定时采集启动, 已自动开启代理")
+        except Exception as e:
+            logger.warning(f"[Proxy] 自动开启代理失败: {e}")
+
+    def _auto_disable_proxy(self):
+        """所有采集任务结束后自动禁用代理 (仅限本次定时采集自动开启的情况)"""
+        try:
+            if not self._proxy_auto_enabled:
+                return  # 代理不是本次自动开启的, 不动
+            running = sum(1 for t in self._tasks.values() if t["status"] == "running")
+            if running > 0:
+                return  # 还有任务在跑, 不关
+            from bid_collector.utils.proxy import proxy_rotator
+            if proxy_rotator.is_enabled():
+                proxy_rotator.disable()
+                self._proxy_auto_enabled = False
+                logger.info("[Proxy] 所有采集任务已结束, 已自动关闭代理")
+        except Exception as e:
+            logger.warning(f"[Proxy] 自动关闭代理失败: {e}")
 
     def _scheduler_loop(self):
         interval = self._scheduler_interval_minutes
@@ -426,12 +462,16 @@ class SpiderTaskManager:
         while self._scheduler_running:
             time.sleep(poll_sec)
             cycle_count += 1
+
+            # 检测采集是否全部结束 → 自动关闭代理
+            self._auto_disable_proxy()
+
             if cycle_count % 10 == 0:
                 running_count = sum(1 for t in self._tasks.values() if t["status"] == "running")
                 completed_count = sum(1 for t in self._tasks.values() if t["status"] == "completed")
                 error_count = sum(1 for t in self._tasks.values() if t["status"] == "error")
                 logger.debug(f"定时采集轮询[{cycle_count}]: 运行中={running_count}, 已完成={completed_count}, 错误={error_count}, scheduler_running={self._scheduler_running}")
-            
+
             next_run = self._get_next_run_time()
             if isinstance(next_run, str):
                 try:
@@ -447,9 +487,6 @@ class SpiderTaskManager:
                 logger.info(f"定时采集参数: start_date={cur_start}, spiders={cur_selected}")
                 results = self.start_all(max_pages=None, start_date=cur_start, spiders=cur_selected)
                 logger.info(f"定时采集启动结果: {results}")
-                # 不追加占位心跳记录: 每个 spider 跑完后会通过 _task_history.append
-                # 追加带 label/spider/started_at/finished_at/collected/status 的完整记录,
-                # 避免前端渲染成 "0 条 undefined"
 
     def _get_next_run_time(self):
         if not self._scheduler_running:

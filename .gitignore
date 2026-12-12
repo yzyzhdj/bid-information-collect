@@ -95,6 +95,10 @@ diagnose_*.py
 find_*.bat
 *.bat
 
+# 生产环境代码拷贝 (含生产 .env 密钥与运行日志, 禁止入库)
+web_biaoxunmanage.pandaorder.cn_*/
+web_*/
+
 # 备份与快照
 backup/
 backups/

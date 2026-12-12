@@ -160,10 +160,10 @@ def list_bids():
             FROM bid_info b
             {where_clause}
             ORDER BY b.{sort_by} {sort_order}
-            LIMIT %s OFFSET %s
+            LIMIT {int(page_size)} OFFSET {int(offset)}
         """
-        data_params = list(params) + [page_size, offset]
-        rows = db_manager.query_all(data_sql, tuple(data_params))
+        data_params = list(params)
+        rows = db_manager.query_all(data_sql, tuple(data_params) if data_params else None)
 
         items = [_serialize_row(row) for row in rows]
 
@@ -284,7 +284,7 @@ def search_bids():
 
         offset = (page - 1) * page_size
         # 搜索: 与列表保持一致, 排除 content/transaction_result/url_hash
-        data_sql = """
+        data_sql = f"""
             SELECT b.id, b.source, b.url, b.title, b.project_number, b.buyer,
                    b.buyer_contact, b.buyer_address, b.buyer_type,
                    b.agent, b.agent_contact, b.agent_address,
@@ -299,9 +299,9 @@ def search_bids():
             WHERE b.title LIKE %s OR b.buyer LIKE %s OR b.agent LIKE %s
                OR b.content LIKE %s OR b.province LIKE %s OR b.city LIKE %s
             ORDER BY b.publish_date DESC
-            LIMIT %s OFFSET %s
+            LIMIT {int(page_size)} OFFSET {int(offset)}
         """
-        rows = db_manager.query_all(data_sql, (kw, kw, kw, kw, kw, kw, page_size, offset))
+        rows = db_manager.query_all(data_sql, (kw, kw, kw, kw, kw, kw))
         items = [_serialize_row(row) for row in rows]
         total_pages = (total + page_size - 1) // page_size
 
@@ -333,7 +333,7 @@ def get_stats():
     try:
         total = db_manager.query_one("SELECT COUNT(*) as cnt FROM bid_info")["cnt"]
         today = db_manager.query_one(
-            "SELECT COUNT(*) as cnt FROM bid_info WHERE DATE(publish_date) = CURDATE()"
+            "SELECT COUNT(*) as cnt FROM bid_info WHERE DATE(created_at) = CURDATE()"
         )["cnt"]
         by_source = db_manager.query_all(
             "SELECT source, COUNT(*) as cnt FROM bid_info GROUP BY source ORDER BY cnt DESC"

@@ -245,11 +245,11 @@ def get_bids():
             FROM bid_info b
             {where_clause}
             ORDER BY b.{sort_by} {sort_order}
-            LIMIT %s OFFSET %s
+            LIMIT {int(page_size)} OFFSET {int(offset)}
         """
-        data_params = list(params) + [page_size, offset]
+        data_params = list(params)
         _t_data = time.perf_counter()
-        rows = db_manager.query_all(data_sql, tuple(data_params))
+        rows = db_manager.query_all(data_sql, tuple(data_params) if data_params else None)
         _t_data_ms = (time.perf_counter() - _t_data) * 1000
 
         _t_serialize = time.perf_counter()
@@ -423,7 +423,7 @@ def get_stats():
     try:
         total = db_manager.query_one("SELECT COUNT(*) as cnt FROM bid_info")["cnt"]
         today = db_manager.query_one(
-            "SELECT COUNT(*) as cnt FROM bid_info WHERE DATE(publish_date) = CURDATE()"
+            "SELECT COUNT(*) as cnt FROM bid_info WHERE DATE(created_at) = CURDATE()"
         )["cnt"]
         by_source = db_manager.query_all(
             "SELECT source, COUNT(*) as cnt FROM bid_info GROUP BY source ORDER BY cnt DESC"
@@ -510,10 +510,10 @@ def list_news():
             FROM bid_news n
             {where_clause}
             ORDER BY n.{sort_by} {sort_order}
-            LIMIT %s OFFSET %s
+            LIMIT {int(page_size)} OFFSET {int(offset)}
         """
-        data_params = list(params) + [page_size, offset]
-        rows = db_manager.query_all(data_sql, tuple(data_params))
+        data_params = list(params)
+        rows = db_manager.query_all(data_sql, tuple(data_params) if data_params else None)
 
         for row in rows:
             for key, value in row.items():

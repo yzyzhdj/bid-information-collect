@@ -14,7 +14,7 @@ if os.path.exists(_ENV_FILE):
 
 MYSQL_HOST = os.getenv("MYSQL_HOST", "localhost")
 MYSQL_PORT = int(os.getenv("MYSQL_PORT", 3306))
-MYSQL_USER = os.getenv("MYSQL_USER", "root")
+MYSQL_USER = os.getenv("MYSQL_USER", "bid_data")
 MYSQL_PASSWORD = os.getenv("MYSQL_PASSWORD", "")
 MYSQL_DATABASE = os.getenv("MYSQL_DATABASE", "bid_data")
 MYSQL_CHARSET = "utf8mb4"
@@ -87,15 +87,19 @@ if not _PROXY_TOKEN_RAW:
         "  - 临时测试: PROXY_TOKEN=xxx python start_web.py"
     )
 PROXY_TOKEN = _PROXY_TOKEN_RAW
-PROXY_TYPE = os.getenv("PROXY_TYPE", "0")  # 0=http/https, 1=socks5
+PROXY_TYPE = os.getenv("PROXY_TYPE", "0")  # 0=http/https, 1=socks5/https, 1=socks5
 PROXY_POOL_SIZE = int(os.getenv("PROXY_POOL_SIZE", "20"))  # 池大小 (容量上限)
 PROXY_FETCH_COUNT = int(os.getenv("PROXY_FETCH_COUNT", "1"))  # 每次从API拉取的IP数量
 PROXY_REFRESH_INTERVAL = int(os.getenv("PROXY_REFRESH_INTERVAL", "300"))  # 秒
-PROXY_ROTATE_STRATEGY = os.getenv("PROXY_ROTATE_STRATEGY", "per_request")  # per_request/per_page/per_session
+PROXY_ROTATE_STRATEGY = os.getenv("PROXY_ROTATE_STRATEGY", "per_session")  # per_request/per_page/per_session, 默认失败才换(最省IP)
 PROXY_TEST_URL = os.getenv("PROXY_TEST_URL", "https://www.baidu.com/")
 PROXY_TIMEOUT = int(os.getenv("PROXY_TIMEOUT", "10"))
-# 哪些采集器默认启用代理 (逗号分隔, 留空=全部)
-PROXY_SPIDERS = os.getenv("PROXY_SPIDERS", "ggzy,ccgp,lanzhou,jiangxi,qhggzy")
+# 哪些采集器启用代理 (逗号分隔, 与 main.py SPIDERS 的 key 一致; 留空=全部)
+# guangdong 使用 Playwright 浏览器自动化, 不走 requests 代理池, 故不在列表内
+PROXY_SPIDERS = os.getenv(
+    "PROXY_SPIDERS",
+    "ccgp,ccgp_zcfg,ggzy,lanzhou,jiangxi,qhggzy,gansu,gansu_nh,anhui,fujian,jilin,industry_news",
+)
 
 # ========== DeepSeek 配置 (用于补全采购单位/中标单位概况) ==========
 DEEPSEEK_API_KEY = os.getenv("DEEPSEEK_API_KEY", "")
