@@ -155,10 +155,21 @@ install_dependencies() {
         success "依赖安装完成"
         
         # 安装 playwright 浏览器 (广东采集器需要)
-        info "安装 playwright 浏览器..."
+        # 路径必须与 .env 中的 PLAYWRIGHT_BROWSERS_PATH 一致, 否则驱动启动后找不到浏览器
+        PLAYWRIGHT_BROWSERS_PATH="$PROJECT_DIR/.playwright-browsers"
+        export PLAYWRIGHT_BROWSERS_PATH
+        mkdir -p "$PLAYWRIGHT_BROWSERS_PATH"
+        info "安装 playwright 浏览器 (路径: $PLAYWRIGHT_BROWSERS_PATH)..."
         python -m playwright install chromium
         if [ $? -ne 0 ]; then
-            warning "playwright 浏览器安装失败，部分采集器可能无法工作"
+            warning "playwright 浏览器安装失败，尝试安装系统依赖后重试..."
+            python -m playwright install-deps chromium
+            python -m playwright install chromium
+            if [ $? -ne 0 ]; then
+                warning "playwright 浏览器安装失败，广东采集器将无法工作"
+            else
+                success "playwright 浏览器安装完成"
+            fi
         else
             success "playwright 浏览器安装完成"
         fi

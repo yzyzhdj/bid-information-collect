@@ -16,7 +16,9 @@ beautifulsoup4>=4.12,<5.0
 lxml>=5.0,<7.0
 soupsieve>=2.5,<3.0
 playwright==1.60.0
-greenlet>=3.2,<4.0
+# greenlet 必须与 playwright 1.60.0 兼容; 3.2.x 已验证可用。
+# 固定版本, 避免 pip install -r 时升级到未验证版本导致 Playwright 驱动握手失败
+greenlet==3.2.5
 pyee>=13.0,<14.0
 
 # ===== 数据库 =====

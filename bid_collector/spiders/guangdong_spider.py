@@ -8,6 +8,7 @@
 5. 自定义 run() 一次性抓所有列表页再抓详情 (避免页面切换问题)
 """
 import json
+import os
 import re
 import time
 from datetime import datetime
@@ -100,29 +101,63 @@ class GuangdongSpider(BaseSpider):
         """lazy init Playwright 浏览器"""
         if self._page is not None:
             return
-        self._pw = sync_playwright().start()
+        self._pw = self._start_playwright()
         try:
-            self._browser = self._pw.chromium.launch(
-                headless=True, channel="chrome",
-                args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
+            try:
+                self._browser = self._pw.chromium.launch(
+                    headless=True, channel="chrome",
+                    args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
+                )
+                logger.info(f"[{self.name}] 使用系统 Chrome 启动")
+            except Exception:
+                self._browser = self._pw.chromium.launch(
+                    headless=True,
+                    args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
+                )
+                logger.info(f"[{self.name}] 使用 chromium 启动")
+            ctx = self._browser.new_context(
+                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                           "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                viewport={"width": 1366, "height": 900},
+                locale="zh-CN",
             )
-            logger.info(f"[{self.name}] 使用系统 Chrome 启动")
+            ctx.add_init_script(STEALTH_JS)
+            self._page = ctx.new_page()
+            # 监听请求, 捕获列表 API 的请求 body (用于后续 fetch 重放)
+            self._page.on("request", self._capture_list_request)
         except Exception:
-            self._browser = self._pw.chromium.launch(
-                headless=True,
-                args=["--disable-blink-features=AutomationControlled", "--no-sandbox"],
+            # 浏览器启动失败时回收已拉起的驱动, 避免重试堆积 node 进程
+            self._close_browser()
+            raise
+
+    def _start_playwright(self):
+        """启动 Playwright 驱动.
+
+        sync_playwright().start() 在驱动握手失败时抛的是
+        AttributeError: 'PlaywrightContextManager' object has no attribute '_playwright',
+        真实原因 (node 驱动启动失败/浏览器缺失) 写进了 stderr 且被丢弃。
+        这里捕获后包装成可读异常, 便于定位。
+        """
+        try:
+            return sync_playwright().start()
+        except AttributeError as e:
+            if "has no attribute '_playwright'" not in str(e):
+                raise
+            browsers_path = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", "")
+            hint = []
+            if browsers_path:
+                if not os.path.isdir(browsers_path):
+                    hint.append(f"PLAYWRIGHT_BROWSERS_PATH 指向的目录不存在: {browsers_path}")
+                elif not os.listdir(browsers_path):
+                    hint.append(f"PLAYWRIGHT_BROWSERS_PATH 目录为空 (浏览器未安装): {browsers_path}")
+            hint.append("请在服务器上执行: python -m playwright install chromium")
+            hint.append("若为缺少系统依赖, 执行: python -m playwright install-deps chromium")
+            msg = (
+                f"[{self.name}] Playwright 驱动握手失败 (node 驱动未能启动或浏览器未安装)。"
+                f"排查: {'; '.join(hint)}"
             )
-            logger.info(f"[{self.name}] 使用 chromium 启动")
-        ctx = self._browser.new_context(
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                       "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            viewport={"width": 1366, "height": 900},
-            locale="zh-CN",
-        )
-        ctx.add_init_script(STEALTH_JS)
-        self._page = ctx.new_page()
-        # 监听请求, 捕获列表 API 的请求 body (用于后续 fetch 重放)
-        self._page.on("request", self._capture_list_request)
+            logger.error(msg)
+            raise RuntimeError(msg) from e
 
     def _close_browser(self):
         """关闭浏览器"""
