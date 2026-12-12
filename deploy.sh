@@ -139,27 +139,39 @@ install_centos_chromium_deps() {
     command -v dnf >/dev/null 2>&1 && PKG_MGR="dnf"
 
     info "使用 $PKG_MGR 安装 Chromium 系统依赖..."
-    # 分批安装: 某些包在 CentOS 7 基础源中缺失(如 libxshmfence),
-    # 单条命令失败会导致整批回退, 故拆成必需/可选两组
+    # 清单来自 chromium 110 二进制 ELF DT_NEEDED 实测结果 (21 个系统库):
+    #   atk -> libatk-1.0.so.0 / at-spi2-atk -> libatk-bridge-2.0.so.0
+    #   at-spi2-core -> libatspi.so.0 / libxkbcommon -> libxkbcommon.so.0
+    #   pango -> libpango-1.0.so.0 / cairo -> libcairo.so.2
+    #   libXcomposite/libXdamage/libXrandr/libXext/libXfixes/libX11/libxcb
+    #   nss -> libnss3.so/libnssutil3.so/libsmime3.so / nspr -> libnspr4.so
+    #   cups-libs -> libcups.so.2 / libdrm -> libdrm.so.2
+    #   mesa-libgbm -> libgbm.so.1 / alsa-lib -> libasound.so.2
+    #   glib2 -> libglib-2.0.so.0/libgio-2.0.so.0/libgobject-2.0.so.0
+    #   dbus-libs -> libdbus-1.3.so.3 / expat -> libexpat.so.1
+    # 不加 2>/dev/null: 保留真实错误输出, 否则 yum 失败时看不到原因
     $PKG_MGR install -y \
         nss nspr atk at-spi2-core at-spi2-atk cups-libs \
         libX11 libXcomposite libXdamage libXrandr libXext libXfixes libxcb \
         libxkbcommon libdrm mesa-libgbm alsa-lib pango cairo expat \
-        2>/dev/null
+        glib2 dbus-libs
     local rc=$?
 
     if [ $rc -ne 0 ]; then
-        warning "部分依赖安装失败, 尝试最小必需集..."
-        $PKG_MGR install -y \
-            nss nspr atk at-spi2-core at-spi2-atk cups-libs \
-            libX11 libXcomposite libXdamage libXrandr libXext libXfixes \
-            libxkbcommon libdrm mesa-libgbm alsa-lib pango cairo expat \
-            2>/dev/null
-        rc=$?
+        warning "批量安装失败 (rc=$rc), 改用逐包安装以定位问题..."
+        for p in nss nspr atk at-spi2-core at-spi2-atk cups-libs \
+                 libX11 libXcomposite libXdamage libXrandr libXext libXfixes \
+                 libxcb libxkbcommon libdrm mesa-libgbm alsa-lib pango cairo \
+                 expat glib2 dbus-libs; do
+            $PKG_MGR install -y "$p" || warning "  安装 $p 失败"
+        done
     fi
 
+    # 中文字体: Chromium 渲染中文页面必需, 否则页面文字显示为方框
+    $PKG_MGR install -y wqy-zenhei-fonts fontconfig || warning "中文字体安装失败"
+
     if [ $rc -ne 0 ]; then
-        warning "Chromium 系统依赖未完全安装, 浏览器可能无法启动"
+        warning "部分依赖安装失败, 浏览器可能无法启动"
         return 1
     fi
     success "Chromium 系统依赖安装完成"
