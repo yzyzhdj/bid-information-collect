@@ -1,6 +1,7 @@
 import os
 import re
 import json
+import time
 from datetime import datetime
 from bs4 import BeautifulSoup
 from loguru import logger
@@ -1206,14 +1207,28 @@ class GgzySpider(BaseSpider):
         """
         categories = kwargs.get("categories", DEFAULT_CATEGORIES)
         total_saved = 0
-        for cat in categories:
+        # ggzy.gov.cn 反爬严格 (code=800 "操作过于频繁"), 分类间必须间隔
+        # 否则短时间内连续 7 x max_pages 次 POST 直接触发 IP 级限流
+        category_interval = 15  # 每采完一个 deal_classify 等 15s
+        page_interval = 2       # 翻页间隔 (base.py 里 REQUEST_DELAY=3 已经有, 这里再叠加 2s)
+        for i, cat in enumerate(categories):
             if self._should_stop():
                 logger.info(f"[{self.name}] 收到停止信号, 跳过分类 {cat['label']}")
                 break
             kwargs["deal_classify"] = cat["deal_classify"]
             kwargs["deal_stage"] = cat["deal_stage"]
+            # 翻页间隔: 传给 base.run, 让其每次 fetch_list 完 sleep page_interval
+            kwargs["_page_interval"] = page_interval
             logger.info(f"[{self.name}] 采集分类: {cat['label']}")
-            total_saved += super().run(max_pages=max_pages, start_date=start_date, **kwargs)
+            saved = super().run(max_pages=max_pages, start_date=start_date, **kwargs)
+            total_saved += saved
+            # 分类间间隔 (最后一类不等)
+            if i < len(categories) - 1:
+                logger.info(
+                    f"[{self.name}] [{cat['label']}] 完成 (本类 {saved} 条), "
+                    f"等待 {category_interval}s 后采下一类..."
+                )
+                time.sleep(category_interval)
         return total_saved
 
     @staticmethod

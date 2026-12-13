@@ -1272,6 +1272,11 @@ class BaseSpider(ABC):
                 continue
             rate_limited_count[0] = 0  # 成功一次就重置
 
+            # 翻页间隔: 某些平台反爬严格 (如 ggzy.gov.cn), 需每页之间 sleep
+            page_interval = kwargs.get("_page_interval", 0)
+            if page_interval and page > 1:
+                time.sleep(page_interval)
+
             # 日期后过滤 (兜底, 防止 API 层不支持 start_date)
             if cutoff_date and items:
                 from datetime import datetime as _dt2, timedelta as _td
