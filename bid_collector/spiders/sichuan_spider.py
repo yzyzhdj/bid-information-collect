@@ -32,6 +32,7 @@
   - 代理池: 走基类 self.request() 自动带
 """
 import re, time, json, hashlib
+from datetime import datetime, timedelta
 from .base import BaseSpider, logger
 
 SC_BASE = "https://ggzyjy.sc.gov.cn"
@@ -111,24 +112,25 @@ class SichuanSpider(BaseSpider):
         if m: return m.group(1).strip()
         return ""
 
-    def _post_es(self, pn=0):
+    def _post_es(self, pn=0, sdt="", edt=""):
         """POST 调四川 ES 搜索 API, 返回 (records, totalcount).
         
-        ⚠️ typepage 参数被服务器忽略, 永远返回全部分类最新数据 (totalcount 固定 3537220).
+        ⚠️ typepage/sort 参数被服务器忽略, 但 sdt/edt 日期范围**生效**!
+        必须传 sdt/edt 才能拿到最新公告, 否则返回 2024 年老合同数据.
         """
         url = SC_BASE + SC_ES_API
         body = {
             "token": "",
-            "pn": pn,           # 从 0 开始!
+            "pn": pn,
             "rn": PAGE_SIZE,
-            "sdt": "",
-            "edt": "",
+            "sdt": sdt,
+            "edt": edt,
             "wd": "",
             "inc_wd": "",
             "exc_wd": "",
             "fields": "",
             "cnum": "",
-            "sort": '{"ordernum":"","infodatepx":""}',
+            "sort": '{"ordernum":"","infodatepx":""}',  # 被忽略, 保留原样
             "ssort": "",
             "clue": False,
             "medium": "",
@@ -218,23 +220,31 @@ class SichuanSpider(BaseSpider):
         if max_pages is None: max_pages = 30
         if max_pages > 100: max_pages = 100
 
+        # 计算日期范围: 默认最近 14 天 (ES API 必须传 sdt/edt 才能拿到最新数据!)
+        if start_date:
+            sdt = f"{start_date} 00:00:00"
+        else:
+            sdt = (datetime.now() - timedelta(days=14)).strftime("%Y-%m-%d 00:00:00")
+        edt = datetime.now().strftime("%Y-%m-%d 23:59:59")
+
         saved_total = 0
         cat_counts = {}   # 各分类计数 (动态)
         logger.info(f"[{self.name}] 开始采集, max_pages={max_pages}, 代理={'启用' if self._use_proxy else '未启用'}")
+        logger.info(f"[{self.name}] 🔍 日期范围: {sdt[:10]} ~ {edt[:10]} (ES API 必须传 sdt/edt)")
 
         seen = set()
         pn = 0
         first_total = None
 
         while pn < max_pages:
-            records, total = self._post_es(pn)
+            records, total = self._post_es(pn, sdt=sdt, edt=edt)
             if records is None:
                 logger.warning(f"[{self.name}] pn={pn} API 无响应, 结束")
                 break
 
             if first_total is None:
                 first_total = total
-                logger.info(f"[{self.name}] ES totalcount={total}, 翻 {max_pages} 页 = {max_pages * PAGE_SIZE} 条最新数据")
+                logger.info(f"[{self.name}] ES totalcount={total}, 翻 {max_pages} 页 = {max_pages * PAGE_SIZE} 条")
 
             if not records:
                 logger.info(f"[{self.name}] pn={pn} 返回空, 结束")
