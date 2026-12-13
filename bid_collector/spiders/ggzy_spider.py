@@ -92,8 +92,16 @@ DEAL_STAGE_MAP = {
 }
 
 DEFAULT_CATEGORIES = [
-    {"deal_classify": "01", "deal_stage": "0101", "label": "工程建设-招标/资审公告"},
-    {"deal_classify": "02", "deal_stage": "0201", "label": "政府采购-招标公告"},
+    # 只按 DEAL_CLASSIFY (业务类型) 分组, 不设 DEAL_STAGE
+    # 这样 API 返回该业务类型下所有阶段 (招标/中标/澄清/公示) 的混合数据
+    # 每个业务类型单独翻页, 避开 total=1000 的硬上限
+    {"deal_classify": "01", "deal_stage": "",  "label": "工程建设 (全阶段)"},
+    {"deal_classify": "02", "deal_stage": "",  "label": "政府采购 (全阶段)"},
+    {"deal_classify": "03", "deal_stage": "",  "label": "土地使用权 (全阶段)"},
+    {"deal_classify": "04", "deal_stage": "",  "label": "矿业权 (全阶段)"},
+    {"deal_classify": "05", "deal_stage": "",  "label": "国有产权 (全阶段)"},
+    {"deal_classify": "25", "deal_stage": "",  "label": "林权 (全阶段)"},
+    {"deal_classify": "90", "deal_stage": "",  "label": "其他 (全阶段)"},
 ]
 
 
@@ -1190,8 +1198,12 @@ class GgzySpider(BaseSpider):
 
         return attachments
 
-    def run(self, max_pages=5, start_date=None, **kwargs):
-        """start_date: 由 base 层 post-filter 处理 (本采集器 API 不支持 start_date)."""
+    def run(self, max_pages=20, start_date=None, **kwargs):
+        """start_date: 由 base 层 post-filter 处理 (本采集器 API 不支持 start_date).
+
+        max_pages 从 5 提到 20: API 单类 total=1000, 每页 20 条,
+        翻 20 页 = 400 条, 接近上限且不过度翻页 (避免被限流).
+        """
         categories = kwargs.get("categories", DEFAULT_CATEGORIES)
         total_saved = 0
         for cat in categories:
