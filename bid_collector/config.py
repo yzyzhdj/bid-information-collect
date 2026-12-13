@@ -49,6 +49,7 @@ REFERERS = {
     "www.jxsggzy.cn": "https://www.jxsggzy.cn/",
     "www.chinapsp.cn": "https://www.chinapsp.cn/",
     "www.plap.mil.cn": "https://www.plap.mil.cn/freecms-glht/site/juncai/cggg/index.html",
+    "www.hbggzyfwpt.cn": "https://www.hbggzyfwpt.cn/jyxx/jsgcXmxx?businessTypeValue=2",
 }
 
 # 限流/被封后, 等待多久再重试 (秒)

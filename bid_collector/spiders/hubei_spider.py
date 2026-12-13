@@ -108,12 +108,7 @@ class HubeiSpider(BaseSpider):
         """POST 调湖北的 AJAX API, 返回 JSON dict 或 None."""
         url = HB_BASE + api_url
         data = f"currentPage={page}&pageSize={self.page_size}"
-        headers = {
-            "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
-            "Referer": HB_BASE + "/jyxx/jsgcXmxx?businessTypeValue=2",
-            "X-Requested-With": "XMLHttpRequest",
-        }
-        text = self.request(url, method="POST", data=data, headers=headers)
+        text = self.request(url, method="POST", data=data, verify=False)
         if not text:
             return None
         try:
