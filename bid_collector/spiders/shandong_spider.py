@@ -284,13 +284,17 @@ class ShandongSpider(BaseSpider):
                     lines = [l.strip() for l in before.split('\n') if l.strip()]
                     # 从后往前找第一个像标题的行
                     META_STOPWORDS = ["来源", "网站", "项目编号", "公告发布日期",
-                                      "浏览次数", "信息来源", "联系方式"]
+                                      "浏览次数", "信息来源", "联系方式",
+                                      "招标条件", "项目概况", "一、", "二、",
+                                      "1．", "2．", "3．", "1.", "2.", "3."]
                     for line in reversed(lines):
                         # 跳过含面包屑符号
                         if ">" in line or "首页" in line and len(line) < 30:
                             continue
-                        # 跳过 meta 行
+                        # 跳过 meta 行 + 正文序号开头 (1．/一、)
                         if any(m in line for m in META_STOPWORDS):
+                            continue
+                        if re.match(r'^[\d一二三四五六七八九十]+[．、.\s]', line):
                             continue
                         # 跳过太短/太长
                         if 6 < len(line) < 120 and "山东省公共资源交易网" not in line:
