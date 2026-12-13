@@ -513,17 +513,26 @@ class SpiderTaskManager:
     #   - 估算公式: 分类数 × 推荐页数 × 每页条数 = 单轮能力
     #   - 福建 10 组合 × 20 页 × 20 = 4000; 安徽 2 类 × 30 页 × 10 = 600; 等
     SPIDER_MAX_PAGES = {
-        "ccgp":      50,   # 中国政府采购网  (4 分类 × 50 页 × 20 条 = 4000 条/轮, 覆盖更全)
-        "ccgp_zcfg": 20,   # 中国政府采购网-政策法规 (20+ 栏目, 慢节奏)
-        "ggzy":      30,   # 全国公共资源交易平台 (2 分类 × 30 页, 量大)
-        "lanzhou":   20,   # 兰州市 (9+ 分类, 区域小)
-        "jiangxi":   30,   # 江西省 (多分类, 默认 1 页严重不足, 30 页每页 10 条)
-        "qhggzy":    30,   # 青海省 (2 子分类 × 30 页 × 10 条 = 600 条/轮)
-        "gansu":     20,   # 甘肃 (7 栏目 × 20 页, 日均 50-100)
-        "guangdong": 5,    # 广东 (受 Playwright 会话 5 次 API 限制, 无法提高)
-        "anhui":     30,   # 安徽 (2 类 × 30 页 × 10 条 = 600 条/轮)
-        "fujian":    20,   # 福建 (2 大类 × 5 子类 × 20 页, API 分页限制)
-        "jilin":     20,   # 吉林 (6 分类 × 20 页 × 20 条 = 2400 条/轮, 但 htgg/zqyjgg 数量少)
+        # 说明: None = 走 spider.run() 自身默认值, 数字 = 强制覆盖
+        # 调度器每 60 分钟跑一轮, 以下值已按反爬能力调优:
+        #   ggzy:      API total=1000 硬上限 + 反爬最严 (code=800), 20 页刚好 400 条/类
+        #   ccgp:      反爬中等, 50 页覆盖更全 (4 分类 × 50 × 20 = 4000/轮)
+        #   ccgp_zcfg: 政策法规 20+ 栏目, 20 页够用
+        #   guangdong: Playwright + WAF 强, 5 次 API 会话限制, 无法提高
+        #   其他省级: 区域级反爬松, 20-30 页拿满数据
+        "ccgp":      50,
+        "ccgp_zcfg": 20,
+        "ggzy":      20,
+        "lanzhou":   20,
+        "jiangxi":   30,
+        "qhggzy":    30,
+        "gansu":     20,
+        "gansu_nh":  20,
+        "guangdong": 5,
+        "anhui":     30,
+        "fujian":    20,
+        "jilin":     20,
+        "industry_news": 20,
     }
 
     def _run_spider(self, name, max_pages, start_date=None):

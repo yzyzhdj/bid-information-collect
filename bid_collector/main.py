@@ -53,20 +53,32 @@ SPIDERS = {
 }
 
 
-def run_spider(spider_name, max_pages=5, **kwargs):
+def run_spider(spider_name, max_pages=None, **kwargs):
+    """启动单个采集器.
+
+    Args:
+        spider_name: 采集器名称 (ccgp/ggzy/fujian/...)
+        max_pages: 最大翻页数.
+          - None (默认): 不传 max_pages, 让各 spider.run() 自身默认值生效
+          - 数字: 强制覆盖 (调试/手动触发用)
+    """
     if spider_name not in SPIDERS:
         logger.error(f"未知采集器: {spider_name}, 可选: {list(SPIDERS.keys())}")
         return 0
 
     spider = SPIDERS[spider_name]()
     try:
+        # max_pages=None 时不传 → spider.run() 自己的默认值生效
+        # (不能显式传 None, 因为 Python 默认值只在参数缺失时触发)
+        if max_pages is None:
+            return spider.run(**kwargs)
         return spider.run(max_pages=max_pages, **kwargs)
     except Exception as e:
         logger.error(f"采集器 {spider_name} 运行异常: {e}")
         return 0
 
 
-def run_all(max_pages=5):
+def run_all(max_pages=None):
     total = 0
     for name in SPIDERS:
         logger.info(f"{'=' * 50}")
