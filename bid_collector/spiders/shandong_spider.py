@@ -303,15 +303,22 @@ class ShandongSpider(BaseSpider):
             except Exception:
                 pass
 
-        # 最后一道防线: 如果 title 明显是导航/面包屑/正文行, 清空
+        # 最后一道防线: 如果 title 明显是导航/面包屑/正文行/日期, 清空
         if title:
-            bad_patterns = [r'^关键词[：:]', r'[|｜].*[|｜]',  # 导航分隔符
+            bad_patterns = [r'^关键词[：:]', r'[|｜].*[|｜]',
                             r'^1[．、.]\s*招标', r'^[\d一二]、\s*项目',
                             r'^欢迎进入', r'^网站地图',
-                            r'包含\s*[一-十]', r'^首页\s*[>→]']
+                            r'包含\s*[一-十]', r'^首页\s*[>→]',
+                            r'^\d{4}[-年./]\d{1,2}[-月./]\d{1,2}',  # 日期格式
+                            r'^星期[一二三四五六日]$',
+                            r'^https?://',  # URL 本身
+                            ]
             if any(re.search(p, title) for p in bad_patterns):
                 title = ""
             elif title.count(">") >= 1 and len(title) < 80:
+                title = ""
+            # 纯路径/目录
+            elif title.startswith('/') and '/' in title:
                 title = ""
         if not title:
             try:
@@ -462,13 +469,25 @@ class ShandongSpider(BaseSpider):
             time.sleep(wait_seconds)
 
             real_url = popup.url if popup else ""
-            detail = self._extract_detail(popup)
+
+            # URL 验证: 详情页 URL 末段应该是 /{category}/{数字或随机串}.jhtml
+            # 不是 /index.jhtml (列表页) 或 /{category}/ (分类根路径)
+            if real_url:
+                tail = real_url.split('?')[0].rstrip('/')
+                if tail.endswith('/index.jhtml') or tail.endswith('/index.html'):
+                    logger.debug(f"[{self.name}] popup 是列表页 ({tail}), 跳过 title={title_hint[:30]}")
+                    if popup: popup.close()
+                    return None, None
+                # URL 末段必须包含 .jhtml, 且最后 path segment 不是纯目录
+                last_seg = tail.split('/')[-1]
+                if '.jhtml' not in last_seg or len(last_seg) < 10:
+                    logger.debug(f"[{self.name}] popup URL 不像详情页 ({last_seg}), 跳过")
+                    if popup: popup.close()
+                    return None, None
+
+            detail = self._extract_detail(popup) if popup else {}
             if popup:
                 popup.close()
-
-            # 兜底: 如果 title 空, 用 popup 页面 title 或 content 里第一个大字号
-            if detail and not detail.get("title") and real_url:
-                detail["title"] = real_url  # 至少给个占位符, 入库后再调
 
             return detail, real_url
 
