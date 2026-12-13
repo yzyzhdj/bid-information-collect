@@ -66,11 +66,11 @@ class PlapSpider(BaseSpider):
 
     # ---------- 列表 API ----------
 
-    def fetch_list(self, curr_page=1, notice_type="", max_retries=3):
+    def fetch_list(self, page=1, notice_type="", max_retries=3, **kwargs):
         """调列表 API, 返回 JSON dict 或 None."""
         params = {
             "siteId": "", "channel": "",
-            "currPage": curr_page, "pageSize": self.page_size,
+            "currPage": page, "pageSize": self.page_size,
             "noticeType": notice_type,
             "regionCode": "", "purchaseManner": "",
             "title": "", "openTenderCode": "",
@@ -95,6 +95,18 @@ class PlapSpider(BaseSpider):
                 logger.warning(f"[军队采购网] page={curr_page} 请求异常 {e}, retry {attempt}")
             time.sleep(2 * attempt)
         return None
+
+    # ---------- 抽象方法 (基类要求, plap 自己的 run() 不走基类流程) ----------
+
+    def parse_list(self, html_or_dict):
+        """基类要求: plap 返回 JSON dict, 直接复用 parse_list_items."""
+        if isinstance(html_or_dict, dict):
+            return self.parse_list_items(html_or_dict)
+        return []
+
+    def parse_detail(self, html, url):
+        """基类要求: plap 自己的 run() 已内嵌正文抓取, 这里返回空 dict."""
+        return {}
 
     # ---------- 详情页 ----------
 
