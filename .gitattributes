@@ -1,0 +1,13 @@
+# shell 脚本在 Linux 服务器上必须保持 LF, CRLF 会导致 bash 解析失败
+*.sh text eol=lf
+*.service text eol=lf
+# Python / 配置 / 文档保持原样
+*.py text eol=lf
+*.txt text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.html text eol=lf
+*.css text eol=lf
+*.js text eol=lf

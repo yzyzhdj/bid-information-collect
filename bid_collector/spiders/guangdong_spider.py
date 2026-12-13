@@ -117,6 +117,32 @@ def _is_missing_libs_error(exc):
     return "missing dependencies to run browsers" in text or "Missing libraries:" in text
 
 
+def _is_address_space_error(exc):
+    """判断异常是否为 Chromium 预留虚拟地址空间失败.
+
+    Chromium 启动时 PartitionAlloc 要一次性预留 >=16GiB 连续 PROT_NONE 地址空间
+    (Chromium 110: kPoolMaxSize = 16 GiB)。若进程的 RLIMIT_AS (systemd 的 LimitAS)
+    小于该值, 预留失败会命中 partition_address_space.cc 的 PA_CHECK(false),
+    表现为浏览器进程立刻退出, 报错含 "Check failed: false"。
+    """
+    text = str(exc)
+    return "Check failed: false" in text and "partition_address_space" in text
+
+
+def _format_address_space_error(spider_name, exc):
+    """把地址空间预留失败翻译成可执行的排查步骤"""
+    return (
+        f"[{spider_name}] 浏览器启动失败: Chromium 无法预留虚拟地址空间。\n"
+        f"  原因: PartitionAlloc 启动时需预留 >=16GiB 连续地址空间, "
+        f"而进程的虚拟内存上限 (RLIMIT_AS) 太小。\n"
+        f"  处理: 1) 编辑 systemd 服务文件 (如 /etc/systemd/system/bid-collector.service)\n"
+        f"          删除其中的 LimitAS= 行 (不要用 MemoryMax 限制虚拟内存, "
+        f"它是 RSS 限制, 可保留)\n"
+        f"        2) systemctl daemon-reload && systemctl restart bid-collector\n"
+        f"        3) 若非 systemd 环境, 检查 ulimit -v, 执行 ulimit -v unlimited"
+    )
+
+
 def _format_missing_libs_error(spider_name, exc):
     """把 Playwright 的缺失库错误转成可直接执行的 yum 命令"""
     text = str(exc)
@@ -193,6 +219,8 @@ class GuangdongSpider(BaseSpider):
         except Exception as e:
             if _is_missing_libs_error(e):
                 raise RuntimeError(_format_missing_libs_error(self.name, e)) from e
+            if _is_address_space_error(e):
+                raise RuntimeError(_format_address_space_error(self.name, e)) from e
             logger.info(f"[{self.name}] 系统 Chrome 不可用 ({str(e)[:120]}), 改用 chromium")
 
         try:
@@ -202,6 +230,8 @@ class GuangdongSpider(BaseSpider):
         except Exception as e:
             if _is_missing_libs_error(e):
                 raise RuntimeError(_format_missing_libs_error(self.name, e)) from e
+            if _is_address_space_error(e):
+                raise RuntimeError(_format_address_space_error(self.name, e)) from e
             raise
 
     def _start_playwright(self):

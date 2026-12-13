@@ -325,6 +325,12 @@ Restart=always
 RestartSec=5
 StandardOutput=journal+console
 StandardError=journal+console
+# 资源限制: 只限 RSS (cgroup), 不限虚拟地址空间
+# 绝不能设 LimitAS (= RLIMIT_AS): Chromium 启动时 PartitionAlloc 需预留
+# >=16GiB 连续 PROT_NONE 地址空间 (Chromium 110 kPoolMaxSize=16GiB),
+# 受限会触发 partition_address_space.cc 的 PA_CHECK(false) 导致浏览器秒退
+MemoryMax=4G
+LimitNOFILE=65535
 # Playwright 需要写临时目录, 放开 PrivateTmp
 NoNewPrivileges=true
 ProtectSystem=full

@@ -49,8 +49,13 @@ StartLimitIntervalSec=300
 #   4 workers × ~500MB ≈ 2GB 起步, 留 4G 上限
 LimitNOFILE=65535
 MemoryMax=4G
-# 虚拟内存上限 (防止 gunicorn + Playwright 进程把 swap 吃满)
-LimitAS=8G
+# 不要设置 LimitAS (即 RLIMIT_AS, 虚拟地址空间上限)!
+# Chromium 启动时 PartitionAlloc 要一次性预留 >=16GiB 的连续 PROT_NONE 地址空间
+# (Chromium 110: kPoolMaxSize = 16 GiB, 见 partition_alloc_constants.h)
+# 预留失败会直接触发 partition_address_space.cc 的 PA_CHECK(false), 表现为
+#   "Check failed: false" + 浏览器进程立刻退出
+# 该预留是虚拟地址 (PROT_NONE), 不占实际内存, 所以不需要也不应该限制
+# 内存保护交给上面的 MemoryMax (cgroup RSS 限制) 即可
 
 # 优雅停机
 KillMode=mixed

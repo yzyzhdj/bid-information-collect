@@ -96,6 +96,19 @@ fi
 # ---------- 4. 验证 ----------
 echo ""
 echo "[4/4] 验证浏览器启动..."
+
+# 先检查 systemd 服务是否设置了 LimitAS
+# Chromium 启动时 PartitionAlloc 需预留 >=16GiB 连续 PROT_NONE 地址空间
+# (Chromium 110: kPoolMaxSize = 16 GiB), 受 RLIMIT_AS 限制会触发
+# partition_address_space.cc 的 PA_CHECK(false), 表现为浏览器秒退
+for svc_file in /etc/systemd/system/bid-collector.service /etc/systemd/system/bid_collector.service; do
+    if [ -f "${svc_file}" ] && grep -q "^LimitAS=" "${svc_file}"; then
+        echo "      警告: ${svc_file} 设置了 $(grep '^LimitAS=' "${svc_file}")"
+        echo "      Chromium 需要 >=16GiB 虚拟地址空间, 该限制会导致浏览器启动失败"
+        echo "      请删除该行后执行: systemctl daemon-reload && systemctl restart bid-collector"
+    fi
+done
+
 if python -c "from playwright.sync_api import sync_playwright; p=sync_playwright().start(); b=p.chromium.launch(headless=True); print('Chromium 版本:', b.version); b.close(); p.stop()" 2>&1 | tail -25; then
     echo ""
     echo "============================================================"
