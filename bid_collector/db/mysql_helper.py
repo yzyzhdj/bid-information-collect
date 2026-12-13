@@ -36,11 +36,13 @@ class MySQLManager:
             database=MYSQL_DATABASE,
             charset=MYSQL_CHARSET,
             autocommit=False,
-            # 固定会话时区为北京时间 (+08:00), 不跟随 MySQL daemon 默认值
+            # 固定会话时区为北京时间 (+08:00), 不跟随 MySQL daemon 默认值.
+            # 注意: pymysql 原生连接没有 time_zone 参数 (那是 SQLAlchemy 的),
+            # 必须用 init_command 在每次连接建立后执行 SET time_zone.
             # 腾讯云 CentOS 7 镜像默认 MySQL daemon 时区是 UTC,
             # 而 DATETIME 类型不存时区信息, CURRENT_TIMESTAMP / CURDATE()
             # 都走会话时区。写和查询都显式对齐到 +08:00, 避免今日新增统计错位。
-            time_zone="+08:00",
+            init_command="SET time_zone = '+08:00'",
         )
 
     def get_connection(self):
