@@ -155,6 +155,10 @@ class FujianSpider(BaseSpider):
     BASE_URL = FJ_BASE_URL
 
     # 列表 API 默认参数
+    # 注意: 原先这里硬编码了 BeginTime/EndTime (2026-01-04 ~ 2026-07-04),
+    # 每次 run() 都用这个过期范围去查 API, 永远返回老数据.
+    # 改成由 fetch_list() 里动态计算最近 180 天, timeType 留空让 API
+    # 忽略默认值, 只尊重我们显式传的 BeginTime/EndTime.
     DEFAULT_BODY = {
         "pageNo": 1,
         "pageSize": 20,
@@ -164,9 +168,9 @@ class FujianSpider(BaseSpider):
         "KIND": "GCJS",
         "GGTYPE": "1",  # 默认招标公告
         "PROTYPE": "",
-        "timeType": "6",  # 近半年
-        "BeginTime": "2026-01-04 00:00:00",
-        "EndTime": "2026-07-04 23:59:59",
+        "timeType": "",
+        "BeginTime": "",
+        "EndTime": "",
         "createTime": "",
     }
 
@@ -363,7 +367,7 @@ class FujianSpider(BaseSpider):
     def fetch_list(self, page=1, **kwargs):
         """返回 list JSON 字符串 (伪装 HTML 接口约定, 实际是 JSON).
 
-        kwargs 支持: kind, ggtype, protype, days
+        kwargs 支持: kind, ggtype, protype, days, start_date, end_date
         """
         session = self._get_session()
         body = dict(self.DEFAULT_BODY)
@@ -372,13 +376,22 @@ class FujianSpider(BaseSpider):
         body["GGTYPE"] = kwargs.get("ggtype", body["GGTYPE"])
         body["PROTYPE"] = kwargs.get("protype", body["PROTYPE"])
 
-        # 自定义时间范围
-        if kwargs.get("days"):
-            from datetime import timedelta
-            end = datetime.now()
-            start = end - timedelta(days=int(kwargs["days"]))
+        # 时间范围: 优先用显式传的 start_date/end_date, 否则用 days 天, 默认 180 天
+        from datetime import timedelta
+        end = datetime.now()
+        if kwargs.get("start_date") and kwargs.get("end_date"):
+            # 显式指定具体日期
+            body["BeginTime"] = kwargs["start_date"]
+            body["EndTime"] = kwargs["end_date"]
+        else:
+            days = int(kwargs.get("days", 180))
+            start = end - timedelta(days=days)
             body["BeginTime"] = start.strftime("%Y-%m-%d 00:00:00")
             body["EndTime"] = end.strftime("%Y-%m-%d 23:59:59")
+
+        # timeType 清空: 上面已经显式传了 BeginTime/EndTime,
+        # API 会优先用这两个值, 设 timeType 反而可能干扰范围.
+        body["timeType"] = ""
 
         try:
             data = call_fj_api("/FwPortalApi/Trade/TradeInfo", body, session)
