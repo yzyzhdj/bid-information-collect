@@ -54,7 +54,9 @@ fi
 
 # ---------- 检查是否有更新 ----------
 info "拉取远程信息..."
-git fetch "$REMOTE" "$BRANCH" -q
+# git 1.8 (CentOS 7 自带) 下 "fetch <remote> <branch>" 不建立 refs/remotes/<remote>/<branch>,
+# 后续比较与 reset 都依赖该引用, 故用不带分支名的 fetch
+git fetch "$REMOTE"
 
 LOCAL=$(git rev-parse HEAD)
 REMOTE_SHA=$(git rev-parse "${REMOTE}/${BRANCH}")

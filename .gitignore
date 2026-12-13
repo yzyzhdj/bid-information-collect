@@ -123,6 +123,12 @@ bid_collector/deepseek_cache/
 .cache/
 .pytest_cache/
 .ruff_cache/
+
+# 服务器运行时目录 (生产环境生成, 禁止入库)
+# 附件与抓取产物可能很大, 且属于运行期数据
+attachments/
+data/
+chromium-libs/
 __pycache__/
 
 # 敏感信息
