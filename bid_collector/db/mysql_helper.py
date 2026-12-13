@@ -14,6 +14,18 @@ from bid_collector.config import (
 class MySQLManager:
     def __init__(self):
         self._local = threading.local()
+        # 服务启动时执行一次表结构自愈 (幂等, 失败不阻断).
+        # 这样不依赖 --init-db 参数, 任何部署方式都能自动修正历史遗留问题.
+        try:
+            conn = self._get_connection()
+            try:
+                with conn.cursor() as cursor:
+                    _fix_bid_info_timestamps(cursor)
+                conn.commit()
+            finally:
+                conn.close()
+        except Exception as e:
+            logger.warning(f"[表结构自愈] 启动时执行失败 (忽略): {e}")
 
     def _get_connection(self):
         return pymysql.connect(
@@ -24,6 +36,11 @@ class MySQLManager:
             database=MYSQL_DATABASE,
             charset=MYSQL_CHARSET,
             autocommit=False,
+            # 固定会话时区为北京时间 (+08:00), 不跟随 MySQL daemon 默认值
+            # 腾讯云 CentOS 7 镜像默认 MySQL daemon 时区是 UTC,
+            # 而 DATETIME 类型不存时区信息, CURRENT_TIMESTAMP / CURDATE()
+            # 都走会话时区。写和查询都显式对齐到 +08:00, 避免今日新增统计错位。
+            time_zone="+08:00",
         )
 
     def get_connection(self):
@@ -238,6 +255,91 @@ def verify_database_connection():
         return False
 
 
+def _fix_bid_info_timestamps(cursor):
+    """
+    自愈 bid_info 表的 created_at / updated_at 列.
+
+    历史上某些版本的建表语句没有给这两个列加
+    NOT NULL DEFAULT CURRENT_TIMESTAMP, 导致爬虫 INSERT 时
+    (不传 created_at, 期望走 DEFAULT) 全部存成 NULL.
+    CREATE TABLE IF NOT EXISTS 不会修复已存在的表结构,
+    所以这里显式检查并 ALTER.
+
+    幂等: 列定义正确时不做任何事.
+    """
+    try:
+        cursor.execute(
+            """
+            SELECT COLUMN_NAME, IS_NULLABLE, COLUMN_DEFAULT, EXTRA
+            FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'bid_info'
+              AND COLUMN_NAME IN ('created_at', 'updated_at')
+            """,
+            (MYSQL_DATABASE,),
+        )
+        col_info = {row[0]: row for row in cursor.fetchall()}
+
+        alters = []
+
+        created = col_info.get("created_at")
+        if created:
+            # 理想: NOT NULL + DEFAULT CURRENT_TIMESTAMP
+            need_fix = (
+                created[1] == "YES"                     # IS_NULLABLE
+                or created[2] is None                    # COLUMN_DEFAULT 为 NULL
+                or "CURRENT_TIMESTAMP" not in str(created[2])
+            )
+            if need_fix:
+                alters.append(
+                    "MODIFY COLUMN created_at DATETIME NOT NULL "
+                    "DEFAULT CURRENT_TIMESTAMP COMMENT '采集入库时间'"
+                )
+
+        updated = col_info.get("updated_at")
+        if updated:
+            need_fix = (
+                updated[1] == "YES"
+                or updated[2] is None
+                or "CURRENT_TIMESTAMP" not in str(updated[2])
+                or "ON UPDATE CURRENT_TIMESTAMP" not in str(updated[3]).upper()
+            )
+            if need_fix:
+                alters.append(
+                    "MODIFY COLUMN updated_at DATETIME NOT NULL "
+                    "DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP "
+                    "COMMENT '更新时间'"
+                )
+
+        if alters:
+            sql = f"ALTER TABLE bid_info {', '.join(alters)}"
+            logger.warning(
+                f"[表结构自愈] bid_info 时间戳列定义偏离, 执行: {sql}"
+            )
+            cursor.execute(sql)
+            # 历史数据回填: created_at 仍然 NULL 的, 用 publish_date 或 NOW()
+            cursor.execute(
+                """
+                UPDATE bid_info
+                SET created_at = COALESCE(publish_date, NOW())
+                WHERE created_at IS NULL
+                """
+            )
+            cursor.execute(
+                """
+                UPDATE bid_info
+                SET updated_at = COALESCE(created_at, NOW())
+                WHERE updated_at IS NULL
+                """
+            )
+            logger.info("[表结构自愈] bid_info 时间戳列已修复, 历史数据已回填")
+        else:
+            logger.debug("[表结构自愈] bid_info 时间戳列定义正常, 跳过")
+
+    except Exception as e:
+        # 自愈失败不阻断初始化流程 (可能是 information_schema 权限问题等)
+        logger.warning(f"[表结构自愈] bid_info 修复失败 (忽略): {e}")
+
+
 def init_database():
     """手动初始化/迁移数据库 (只应由 --init-db 显式触发).
 
@@ -266,6 +368,14 @@ def init_database():
     conn = db_manager.get_connection()
     try:
         with conn.cursor() as cursor:
+            # -------- 表结构自愈: 修复历史遗留的列定义 --------
+            # 生产环境实测: CREATE TABLE IF NOT EXISTS 对已存在的表不会修改列定义,
+            # 导致 created_at / updated_at 缺少 DEFAULT CURRENT_TIMESTAMP,
+            # 爬虫 INSERT 不传这些列时变成 NULL → "今日新增" 永远是 0.
+            # 这里显式检查 information_schema, 发现偏离就 ALTER 回来.
+            _fix_bid_info_timestamps(cursor)
+            # ------------------------------------------------
+
             cursor.execute("""
                 CREATE TABLE IF NOT EXISTS `bid_info` (
                     `id` BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键ID',
