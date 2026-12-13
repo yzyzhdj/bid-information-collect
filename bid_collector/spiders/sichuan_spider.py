@@ -3,17 +3,17 @@
 技术档案 (实测 2026-12-13):
   - ES 全文搜索 API:
     POST https://ggzyjy.sc.gov.cn/inteligentsearch/rest/esinteligentsearch/getFullTextDataNew
-    body: {"token":"","pn":0,"rn":20,"sdt":"","edt":"","wd":"","sort":"{\"ordernum\":\"\",\"infodatepx\":\"\"}","typepage":"002001"}
+    body: {"token":"","pn":0,"rn":20,"sort":"{\"ordernum\":\"\",\"infodatepx\":\"\"}"}
     
   - 返回结构:
-    {"result":{"totalcount":3537220, "categorys":[...], "records":[
+    {"result":{"totalcount":3537220, "records":[
       {
         "title": "办案服务中心食材供应商合同",
         "titlenew": "...",
         "linkurl": "/jyxx/002002/002002006/20260611/xxx.html",
         "webdate": "2024-06-18 08:57:00",
         "content": "一、合同编号...（完整正文 500-2000 字！）",
-        "categorynum": "002002006",
+        "categorynum": "002002006",     ← 真实分类号, 动态映射 bid_type
         "syscollectguid": "uuid",
         "syscategory": "001",
         ...
@@ -22,10 +22,11 @@
   
   - 反爬: 极弱, POST 空 token+body 直接返回 JSON, 无频控
   - 总量: totalcount=350 万条 (全部分类), 巨大数据源!
-  - typepage 分类: 002001=工程建设, 002002=政府采购, 002003=土地, 002004=产权
-                  002005=医疗, 002006=交通
+  - ⚠️ typepage 参数**被 ES API 完全忽略**! 不管传什么都返回全部分类最新数据
+  -   → 解决方案: 只跑一次 typepage="" (空), 从返回的 categorynum 前缀动态分类
+  -   categorynum 前缀映射: 002001=工程建设, 002002=政府采购, 002003=土地, 002004=产权
+  -                         002005=医疗, 002006=交通, 002010=国企采购
   - content 字段直接带完整正文 — **不需要进详情页**!
-  - 详情页: /jyxx/{categorynum[:6]}/{categorynum}/{YYYYMMDD}/{syscollectguid}.html
   - 列表页 SSR 为空壳模板, 数据全部来自 ES AJAX
 
   - 代理池: 走基类 self.request() 自动带
@@ -36,15 +37,16 @@ from .base import BaseSpider, logger
 SC_BASE = "https://ggzyjy.sc.gov.cn"
 SC_ES_API = "/inteligentsearch/rest/esinteligentsearch/getFullTextDataNew"
 
-# typepage 分类 (和 categorynum 前缀对应)
-TYPEPAGES = [
-    {"typepage": "002001", "label": "工程建设", "prefix": "002001"},
-    {"typepage": "002002", "label": "政府采购", "prefix": "002002"},
-    {"typepage": "002003", "label": "土地使用权", "prefix": "002003"},
-    {"typepage": "002004", "label": "产权交易", "prefix": "002004"},
-    {"typepage": "002005", "label": "医疗采购", "prefix": "002005"},
-    {"typepage": "002006", "label": "交通工程", "prefix": "002006"},
-]
+# categorynum 前缀 → 分类标签 (ES API 忽略 typepage, 从真实 categorynum 动态映射)
+CATEGORY_MAP = {
+    "002001": "工程建设",
+    "002002": "政府采购",
+    "002003": "土地使用权",
+    "002004": "产权交易",
+    "002005": "医疗采购",
+    "002006": "交通工程",
+    "002010": "国企采购",
+}
 
 PAGE_SIZE = 20
 
@@ -109,16 +111,19 @@ class SichuanSpider(BaseSpider):
         if m: return m.group(1).strip()
         return ""
 
-    def _post_es(self, typepage, pn=0):
-        """POST 调四川 ES 搜索 API, 返回 records 列表 或 None."""
+    def _post_es(self, pn=0):
+        """POST 调四川 ES 搜索 API, 返回 (records, totalcount).
+        
+        ⚠️ typepage 参数被服务器忽略, 永远返回全部分类最新数据 (totalcount 固定 3537220).
+        """
         url = SC_BASE + SC_ES_API
         body = {
             "token": "",
             "pn": pn,           # 从 0 开始!
             "rn": PAGE_SIZE,
-            "sdt": "",          # 开始日期
-            "edt": "",          # 结束日期
-            "wd": "",           # 关键词
+            "sdt": "",
+            "edt": "",
+            "wd": "",
             "inc_wd": "",
             "exc_wd": "",
             "fields": "",
@@ -133,7 +138,7 @@ class SichuanSpider(BaseSpider):
             "timeq": "",
             "timetype": "",
             "cate": "",
-            "typepage": typepage,
+            "typepage": "",     # 服务器忽略, 随便传
             "upurl": "",
             "area": "",
             "industrial": "",
@@ -201,109 +206,102 @@ class SichuanSpider(BaseSpider):
         except json.JSONDecodeError:
             return None, 0
 
+    @staticmethod
+    def _category_label(categorynum):
+        """从 categorynum 前缀动态映射分类标签 (比硬编码 typepage 准确)."""
+        if not categorynum: return "其他"
+        prefix = categorynum[:6]   # 002002006 → 002002
+        return CATEGORY_MAP.get(prefix, f"其他({prefix})")
+
     # ---------- 主流程 ----------
     def run(self, max_pages=None, start_date=None, **kwargs):
         if max_pages is None: max_pages = 30
         if max_pages > 100: max_pages = 100
 
         saved_total = 0
+        cat_counts = {}   # 各分类计数 (动态)
         logger.info(f"[{self.name}] 开始采集, max_pages={max_pages}, 代理={'启用' if self._use_proxy else '未启用'}")
 
         seen = set()
+        pn = 0
+        first_total = None
 
-        for tp in TYPEPAGES:
-            typepage = tp["typepage"]
-            label = tp["label"]
-            logger.info(f"[{self.name}] 📂 分类: {label} (typepage={typepage})")
+        while pn < max_pages:
+            records, total = self._post_es(pn)
+            if records is None:
+                logger.warning(f"[{self.name}] pn={pn} API 无响应, 结束")
+                break
 
-            pn = 0       # ES API 从 0 开始
-            cat_saved = 0
-            first_total = None
+            if first_total is None:
+                first_total = total
+                logger.info(f"[{self.name}] ES totalcount={total}, 翻 {max_pages} 页 = {max_pages * PAGE_SIZE} 条最新数据")
 
-            while pn < max_pages:
-                records, total = self._post_es(typepage, pn)
-                if records is None:
-                    logger.warning(f"[{self.name}] {label} pn={pn} API 无响应, 跳过此分类")
-                    break
+            if not records:
+                logger.info(f"[{self.name}] pn={pn} 返回空, 结束")
+                break
 
-                if first_total is None:
-                    first_total = total
-                    logger.info(f"[{self.name}] {label} totalcount={total}, 预计 {min(total // PAGE_SIZE + 1, max_pages)} 页")
+            for it in records:
+                title = (it.get("title") or it.get("titlenew") or "").strip()
+                if not title:
+                    continue
 
-                if not records:
-                    logger.info(f"[{self.name}] {label} pn={pn} 返回空, 结束此分类")
-                    break
+                linkurl = it.get("linkurl") or ""
+                if linkurl:
+                    url = SC_BASE + linkurl
+                else:
+                    sysguid = it.get("syscollectguid") or hashlib.md5(title.encode()).hexdigest()
+                    url = f"{SC_BASE}/jyxx/es-proxy/{sysguid}.html"
 
-                for it in records:
-                    title = (it.get("title") or it.get("titlenew") or "").strip()
-                    if not title:
-                        continue
+                url_hash = hashlib.sha256(url.encode()).hexdigest()
+                if url_hash in seen: continue
+                seen.add(url_hash)
 
-                    linkurl = it.get("linkurl") or ""
-                    if linkurl:
-                        url = SC_BASE + linkurl
-                    else:
-                        sysguid = it.get("syscollectguid") or hashlib.md5(title.encode()).hexdigest()
-                        url = f"{SC_BASE}/jyxx/es-proxy/{sysguid}.html"
+                # content — ES API 直接给完整正文!
+                content = it.get("content") or ""
+                if content and ('<' in content and '>' in content):
+                    content = re.sub(r'<[^>]+>', '\n', content)
+                    content = re.sub(r'&nbsp;', ' ', content)
+                    content = re.sub(r'\n\s*\n', '\n', content).strip()
 
-                    url_hash = hashlib.sha256(url.encode()).hexdigest()
-                    if url_hash in seen: continue
-                    seen.add(url_hash)
+                publish_date = self._parse_date(it.get("webdate") or "")
+                categorynum = it.get("categorynum") or ""
+                bid_type = self._category_label(categorynum)
 
-                    # content — ES API 直接给完整正文!
-                    content = it.get("content") or ""
-                    # content 里可能有 HTML 标签, 清理一下
-                    if content and ('<' in content and '>' in content):
-                        content = re.sub(r'<[^>]+>', '\n', content)
-                        content = re.sub(r'&nbsp;', ' ', content)
-                        content = re.sub(r'\n\s*\n', '\n', content).strip()
+                project_number = self._extract_project_number(title, content)
+                buyer = self._extract_buyer(content)
 
-                    # 日期
-                    publish_date = self._parse_date(it.get("webdate") or "")
+                bid_data = {
+                    "source": self.source,
+                    "title": title,
+                    "url": url,
+                    "province": "四川",
+                    "city": "",
+                    "project_number": project_number,
+                    "publish_date": publish_date,
+                    "buyer": buyer,
+                    "content": content[:50000],
+                    "bid_type": bid_type,
+                }
 
-                    # 分类号 → bid_type 映射
-                    categorynum = it.get("categorynum") or ""
-                    cat_label = label  # 默认用 typepage 对应的 label
+                try:
+                    n = self.save_bid(bid_data)
+                    if n > 0:
+                        saved_total += 1
+                        cat_counts[bid_type] = cat_counts.get(bid_type, 0) + 1
+                        logger.debug(f"[{self.name}] ✓ [{bid_type}] {title[:45]}")
+                except Exception as e:
+                    logger.error(f"[{self.name}] 入库异常: {e}")
 
-                    # 项目编号
-                    project_number = self._extract_project_number(title, content)
+            if len(records) < PAGE_SIZE:
+                logger.info(f"[{self.name}] 翻完了 (本页 {len(records)} < {PAGE_SIZE})")
+                break
 
-                    # 采购人
-                    buyer = self._extract_buyer(content)
+            pn += 1
+            time.sleep(0.5)
 
-                    bid_data = {
-                        "source": self.source,
-                        "title": title,
-                        "url": url,
-                        "province": "四川",
-                        "city": "",     # ES API 没给城市, content 里可能有
-                        "project_number": project_number,
-                        "publish_date": publish_date,
-                        "buyer": buyer,
-                        "content": content[:50000],
-                        "bid_type": cat_label,
-                    }
-
-                    try:
-                        n = self.save_bid(bid_data)
-                        if n > 0:
-                            saved_total += 1
-                            cat_saved += 1
-                            logger.debug(f"[{self.name}] ✓ [{label}] {title[:45]}")
-                    except Exception as e:
-                        logger.error(f"[{self.name}] 入库异常: {e}")
-
-                # 本页条数 < PAGE_SIZE → 翻完
-                if len(records) < PAGE_SIZE:
-                    logger.info(f"[{self.name}] {label} 翻完了 (本页 {len(records)} < {PAGE_SIZE})")
-                    break
-
-                pn += 1
-                time.sleep(0.6)
-
-            logger.info(f"[{self.name}] {label} 分类完成, 新增 {cat_saved} 条")
-
-        logger.info(f"[{self.name}] 采集完成, 共保存 {saved_total} 条")
+        # 汇总各分类
+        cat_summary = ", ".join(f"{k}:{v}" for k, v in sorted(cat_counts.items()))
+        logger.info(f"[{self.name}] 采集完成, 共保存 {saved_total} 条 (分类: {cat_summary})")
         return saved_total
 
 
