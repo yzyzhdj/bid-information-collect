@@ -1,4 +1,4 @@
-import pymysql
+﻿import pymysql
 import threading
 from loguru import logger
 from bid_collector.config import (
@@ -9,6 +9,105 @@ from bid_collector.config import (
     MYSQL_DATABASE,
     MYSQL_CHARSET,
 )
+
+
+
+def _fix_bid_info_timestamps(cursor):
+    """
+    自愈 bid_info 表的 created_at / updated_at 列.
+
+    历史上某些版本的建表语句没有给这两个列加
+    NOT NULL DEFAULT CURRENT_TIMESTAMP, 导致爬虫 INSERT 时
+    (不传 created_at, 期望走 DEFAULT) 全部存成 NULL.
+    CREATE TABLE IF NOT EXISTS 不会修复已存在的表结构,
+    所以这里显式检查并 ALTER.
+
+    幂等: 列定义正确时不做任何事.
+    """
+    try:
+        cursor.execute(
+            """
+            SELECT COLUMN_NAME, IS_NULLABLE, COLUMN_DEFAULT, EXTRA
+            FROM information_schema.COLUMNS
+            WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'bid_info'
+              AND COLUMN_NAME IN ('created_at', 'updated_at')
+            """,
+            (MYSQL_DATABASE,),
+        )
+        col_info = {row[0]: row for row in cursor.fetchall()}
+
+        alters = []
+
+        created = col_info.get("created_at")
+        if created:
+            # 理想: NOT NULL + DEFAULT CURRENT_TIMESTAMP
+            need_fix = (
+                created[1] == "YES"                     # IS_NULLABLE
+                or created[2] is None                    # COLUMN_DEFAULT 为 NULL
+                or "CURRENT_TIMESTAMP" not in str(created[2])
+            )
+            if need_fix:
+                alters.append(
+                    "MODIFY COLUMN created_at DATETIME NOT NULL "
+                    "DEFAULT CURRENT_TIMESTAMP COMMENT '采集入库时间'"
+                )
+
+        updated = col_info.get("updated_at")
+        if updated:
+            need_fix = (
+                updated[1] == "YES"
+                or updated[2] is None
+                or "CURRENT_TIMESTAMP" not in str(updated[2])
+                or "ON UPDATE CURRENT_TIMESTAMP" not in str(updated[3]).upper()
+            )
+            if need_fix:
+                alters.append(
+                    "MODIFY COLUMN updated_at DATETIME NOT NULL "
+                    "DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP "
+                    "COMMENT '更新时间'"
+                )
+
+        if alters:
+            # 关键: 先回填历史 NULL 数据, 再加 NOT NULL + DEFAULT.
+            # 否则 ALTER TABLE ... MODIFY COLUMN ... NOT NULL
+            # 会因现有数据含 NULL 而报 ERROR 1265 Data truncated.
+            nulls_before = 0
+            cursor.execute("SELECT COUNT(*) FROM bid_info WHERE created_at IS NULL OR updated_at IS NULL")
+            row = cursor.fetchone()
+            nulls_before = int(row[0]) if row else 0
+
+            if nulls_before > 0:
+                logger.warning(
+                    f"[表结构自愈] 检测到 {nulls_before} 行时间戳为 NULL, 先回填再改表结构"
+                )
+                cursor.execute(
+                    """
+                    UPDATE bid_info
+                    SET created_at = COALESCE(publish_date, NOW())
+                    WHERE created_at IS NULL
+                    """
+                )
+                cursor.execute(
+                    """
+                    UPDATE bid_info
+                    SET updated_at = COALESCE(created_at, NOW())
+                    WHERE updated_at IS NULL
+                    """
+                )
+
+            sql = f"ALTER TABLE bid_info {', '.join(alters)}"
+            logger.warning(
+                f"[表结构自愈] bid_info 时间戳列定义偏离, 执行: {sql}"
+            )
+            cursor.execute(sql)
+            logger.info("[表结构自愈] bid_info 时间戳列已修复, 历史数据已回填")
+        else:
+            logger.debug("[表结构自愈] bid_info 时间戳列定义正常, 跳过")
+
+    except Exception as e:
+        # 自愈失败不阻断初始化流程 (可能是 information_schema 权限问题等)
+        logger.warning(f"[表结构自愈] bid_info 修复失败 (忽略): {e}")
+
 
 
 class MySQLManager:
@@ -255,103 +354,6 @@ def verify_database_connection():
     except Exception as e:
         logger.error(f"数据库连接失败: {e}")
         return False
-
-
-def _fix_bid_info_timestamps(cursor):
-    """
-    自愈 bid_info 表的 created_at / updated_at 列.
-
-    历史上某些版本的建表语句没有给这两个列加
-    NOT NULL DEFAULT CURRENT_TIMESTAMP, 导致爬虫 INSERT 时
-    (不传 created_at, 期望走 DEFAULT) 全部存成 NULL.
-    CREATE TABLE IF NOT EXISTS 不会修复已存在的表结构,
-    所以这里显式检查并 ALTER.
-
-    幂等: 列定义正确时不做任何事.
-    """
-    try:
-        cursor.execute(
-            """
-            SELECT COLUMN_NAME, IS_NULLABLE, COLUMN_DEFAULT, EXTRA
-            FROM information_schema.COLUMNS
-            WHERE TABLE_SCHEMA = %s AND TABLE_NAME = 'bid_info'
-              AND COLUMN_NAME IN ('created_at', 'updated_at')
-            """,
-            (MYSQL_DATABASE,),
-        )
-        col_info = {row[0]: row for row in cursor.fetchall()}
-
-        alters = []
-
-        created = col_info.get("created_at")
-        if created:
-            # 理想: NOT NULL + DEFAULT CURRENT_TIMESTAMP
-            need_fix = (
-                created[1] == "YES"                     # IS_NULLABLE
-                or created[2] is None                    # COLUMN_DEFAULT 为 NULL
-                or "CURRENT_TIMESTAMP" not in str(created[2])
-            )
-            if need_fix:
-                alters.append(
-                    "MODIFY COLUMN created_at DATETIME NOT NULL "
-                    "DEFAULT CURRENT_TIMESTAMP COMMENT '采集入库时间'"
-                )
-
-        updated = col_info.get("updated_at")
-        if updated:
-            need_fix = (
-                updated[1] == "YES"
-                or updated[2] is None
-                or "CURRENT_TIMESTAMP" not in str(updated[2])
-                or "ON UPDATE CURRENT_TIMESTAMP" not in str(updated[3]).upper()
-            )
-            if need_fix:
-                alters.append(
-                    "MODIFY COLUMN updated_at DATETIME NOT NULL "
-                    "DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP "
-                    "COMMENT '更新时间'"
-                )
-
-        if alters:
-            # 关键: 先回填历史 NULL 数据, 再加 NOT NULL + DEFAULT.
-            # 否则 ALTER TABLE ... MODIFY COLUMN ... NOT NULL
-            # 会因现有数据含 NULL 而报 ERROR 1265 Data truncated.
-            nulls_before = 0
-            cursor.execute("SELECT COUNT(*) FROM bid_info WHERE created_at IS NULL OR updated_at IS NULL")
-            row = cursor.fetchone()
-            nulls_before = int(row[0]) if row else 0
-
-            if nulls_before > 0:
-                logger.warning(
-                    f"[表结构自愈] 检测到 {nulls_before} 行时间戳为 NULL, 先回填再改表结构"
-                )
-                cursor.execute(
-                    """
-                    UPDATE bid_info
-                    SET created_at = COALESCE(publish_date, NOW())
-                    WHERE created_at IS NULL
-                    """
-                )
-                cursor.execute(
-                    """
-                    UPDATE bid_info
-                    SET updated_at = COALESCE(created_at, NOW())
-                    WHERE updated_at IS NULL
-                    """
-                )
-
-            sql = f"ALTER TABLE bid_info {', '.join(alters)}"
-            logger.warning(
-                f"[表结构自愈] bid_info 时间戳列定义偏离, 执行: {sql}"
-            )
-            cursor.execute(sql)
-            logger.info("[表结构自愈] bid_info 时间戳列已修复, 历史数据已回填")
-        else:
-            logger.debug("[表结构自愈] bid_info 时间戳列定义正常, 跳过")
-
-    except Exception as e:
-        # 自愈失败不阻断初始化流程 (可能是 information_schema 权限问题等)
-        logger.warning(f"[表结构自愈] bid_info 修复失败 (忽略): {e}")
 
 
 def init_database():
