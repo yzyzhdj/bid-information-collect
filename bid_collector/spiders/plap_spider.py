@@ -53,7 +53,10 @@ class PlapSpider(BaseSpider):
     source_url = "https://www.plap.mil.cn/"
 
     def __init__(self):
-        super().__init__()
+        super().__init__("军队采购网")
+        self.source = "军队采购网"
+        self.source_url = "https://www.plap.mil.cn/"
+        # 军队采购网用自己的 session (不用 base 的代理池, 因为不走 PROXY_ENABLED 逻辑)
         self.session = requests.Session()
         self.session.headers.update({
             "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
