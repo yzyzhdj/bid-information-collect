@@ -48,6 +48,7 @@ REFERERS = {
     "www.lzaee.cn": "https://www.lzaee.cn/",
     "www.jxsggzy.cn": "https://www.jxsggzy.cn/",
     "www.chinapsp.cn": "https://www.chinapsp.cn/",
+    "www.plap.mil.cn": "https://www.plap.mil.cn/freecms-glht/site/juncai/cggg/index.html",
 }
 
 # 限流/被封后, 等待多久再重试 (秒)
@@ -98,7 +99,7 @@ PROXY_TIMEOUT = int(os.getenv("PROXY_TIMEOUT", "10"))
 # guangdong 使用 Playwright 浏览器自动化, 不走 requests 代理池, 故不在列表内
 PROXY_SPIDERS = os.getenv(
     "PROXY_SPIDERS",
-    "ccgp,ccgp_zcfg,ggzy,lanzhou,jiangxi,qhggzy,gansu,gansu_nh,anhui,fujian,jilin,industry_news",
+    "ccgp,ccgp_zcfg,ggzy,lanzhou,jiangxi,qhggzy,gansu,gansu_nh,anhui,fujian,jilin,plap,industry_news",
 )
 
 # ========== DeepSeek 配置 (用于补全采购单位/中标单位概况) ==========

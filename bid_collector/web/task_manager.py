@@ -128,6 +128,11 @@ class SpiderTaskManager:
                 "label": "吉林省公共资源交易中心",
                 "description": "采集吉林省公共资源交易中心政府采购公告(招标/中标/变更/废标/征求意见/合同)",
             },
+            {
+                "name": "plap",
+                "label": "军队采购网",
+                "description": "采集军队采购网公开招标/竞争性磋商/单一来源等公告, REST API + 代理池",
+            },
         ]
         for cfg in spider_configs:
             self._tasks[cfg["name"]] = {

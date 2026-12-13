@@ -7,23 +7,15 @@
   - 总量: total=49087 (全分类, 20 条/页 → 2455 页)
   - 列表字段: title/noticeTime/regionName/noticeType/purchaseManner/purchaseNature/pageurl/openTenderCode
   - 详情页: /freecms/site/juncai/{channelPagemark}/info/{year}/{hash}.html
-  - 反爬: 弱 (公开 API, 无频控, 1s 延迟足够)
+  - 反爬: 弱 (公开 API, 无频控), 但走代理池防封 + 自动换IP重试
 """
-import re, time, json, hashlib, logging
+import re, time, json, hashlib
 from datetime import datetime, timedelta
 
-import requests, urllib3
-urllib3.disable_warnings()
-
-from ..db.mysql_helper import MySQLManager
-from .base import BaseSpider
-
-logger = logging.getLogger(__name__)
-
+from .base import BaseSpider, logger  # 复用 base.py 的 loguru logger
 
 PLAP_BASE = "https://www.plap.mil.cn"
 PLAP_API = "/freecms/rest/v1/notice/selectInfoMoreChannel.do"
-DETAIL_API = "/freecms/rest/v1/notice/getNotice.do"  # 可能? 详情也可能有 API
 
 # noticeType 分类映射 (JS 代码里的 hardcode)
 NOTICE_TYPE_MAP = {
@@ -46,7 +38,7 @@ PURCHASE_NATURE = {"1": "货物", "2": "工程", "3": "服务"}
 
 
 class PlapSpider(BaseSpider):
-    """军队采购网爬虫."""
+    """军队采购网爬虫 (走基类 request() → 代理池 + 自动换IP + 限流检测)."""
 
     name = "军队采购网"
     source = "军队采购网"
@@ -56,21 +48,15 @@ class PlapSpider(BaseSpider):
         super().__init__("军队采购网")
         self.source = "军队采购网"
         self.source_url = "https://www.plap.mil.cn/"
-        # 军队采购网用自己的 session (不用 base 的代理池, 因为不走 PROXY_ENABLED 逻辑)
-        self.session = requests.Session()
-        self.session.headers.update({
-            "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                          "AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36"),
-            "Accept": "application/json, text/javascript, */*; q=0.01",
-            "Accept-Language": "zh-CN,zh;q=0.9",
-            "Referer": f"{PLAP_BASE}/freecms-glht/site/juncai/cggg/index.html",
-        })
         self.page_size = 20
 
     # ---------- 列表 API ----------
 
-    def fetch_list(self, page=1, notice_type="", max_retries=3, **kwargs):
-        """调列表 API, 返回 JSON dict 或 None."""
+    def fetch_list(self, page=1, notice_type="", **kwargs):
+        """调列表 API, 返回 JSON dict 或 None.
+
+        走基类 self.request(): 自动代理池 + MAX_RETRIES 重试 + Referer + 限流检测.
+        """
         params = {
             "siteId": "", "channel": "",
             "currPage": page, "pageSize": self.page_size,
@@ -83,21 +69,52 @@ class PlapSpider(BaseSpider):
             "punishType": "",
         }
         url = PLAP_BASE + PLAP_API
-        for attempt in range(1, max_retries + 1):
-            try:
-                r = self.session.get(
-                    url, params=params, verify=False, timeout=15
-                )
-                if r.status_code == 200:
-                    j = r.json()
-                    # 结构: {total, code, msg, data: [...]}
-                    items = j.get("data") or []
-                    return j  # 整个 dict 让调用方判断
-                logger.warning(f"[军队采购网] page={curr_page} HTTP {r.status_code}, retry {attempt}")
-            except Exception as e:
-                logger.warning(f"[军队采购网] page={curr_page} 请求异常 {e}, retry {attempt}")
-            time.sleep(2 * attempt)
-        return None
+        text = self.request(url, params=params, verify=False)
+        if not text:
+            return None
+        try:
+            return json.loads(text)
+        except json.JSONDecodeError:
+            logger.warning(f"[{self.name}] 列表页 JSON 解析失败, page={page}")
+            return None
+
+    # ---------- 详情页 ----------
+
+    def fetch_detail(self, pageurl):
+        """用列表页返回的 pageurl 抓详情 HTML, 抽正文.
+
+        走基类 self.request(): 自动代理池 + 重试.
+        返回 {"content": str} 或 {}."""
+        if not pageurl:
+            return {}
+        url = pageurl if pageurl.startswith("http") else PLAP_BASE + pageurl
+        html = self.request(url, verify=False)
+        if not html:
+            return {}
+        content = self._extract_content(html)
+        return {"content": content[:50000]}
+
+    @staticmethod
+    def _extract_content(html):
+        """从详情 HTML 抽正文文本."""
+        # 优先匹配常见正文容器
+        for cls in ["notice_content", "article_content", "content", "news_content", "main_text"]:
+            m = re.search(
+                rf'class="[^"]*{cls}[^"]*"[^>]*>(.*?)</(?:div|section|article)',
+                html, re.S
+            )
+            if m:
+                text = re.sub(r'<[^>]+>', '\n', m.group(1))
+                text = re.sub(r'\n\s*\n', '\n', text).strip()
+                if len(text) > 50:
+                    return text
+        # fallback: 所有 <p> 合并
+        p_texts = re.findall(r'<p[^>]*>(.*?)</p>', html, re.S)
+        text = '\n'.join(
+            re.sub(r'<[^>]+>', '', p).strip()
+            for p in p_texts if p.strip()
+        )
+        return re.sub(r'\n\s*\n', '\n', text).strip()
 
     # ---------- 抽象方法 (基类要求, plap 自己的 run() 不走基类流程) ----------
 
@@ -111,44 +128,10 @@ class PlapSpider(BaseSpider):
         """基类要求: plap 自己的 run() 已内嵌正文抓取, 这里返回空 dict."""
         return {}
 
-    # ---------- 详情页 ----------
-
-    def fetch_detail(self, pageurl):
-        """用列表页返回的 pageurl 抓详情 HTML, 抽正文."""
-        if not pageurl:
-            return {}
-        url = pageurl if pageurl.startswith("http") else PLAP_BASE + pageurl
-        try:
-            r = self.session.get(url, verify=False, timeout=15)
-            if r.status_code != 200:
-                return {}
-            html = r.text
-            # 抽正文 - plap 详情页的 content div 可能有不同 class
-            content = ""
-            for cls in ["notice_content", "article_content", "content", "main_text"]:
-                m = re.search(
-                    rf'class="[^"]*{cls}[^"]*"[^>]*>(.*?)</(?:div|section)',
-                    html, re.S
-                )
-                if m:
-                    content = re.sub(r'<[^>]+>', '\n', m.group(1))
-                    content = re.sub(r'\n\s*\n', '\n', content).strip()
-                    break
-            if not content:
-                # fallback: 所有 <p> 合并
-                p_texts = re.findall(r'<p[^>]*>(.*?)</p>', html, re.S)
-                content = '\n'.join(
-                    re.sub(r'<[^>]+>', '', p).strip()
-                    for p in p_texts if p.strip()
-                )
-            return {"content": content[:50000]}
-        except Exception as e:
-            logger.debug(f"[军队采购网] 详情页异常 {pageurl}: {e}")
-            return {}
-
     # ---------- 解析 ----------
 
-    def _parse_date(self, s):
+    @staticmethod
+    def _parse_date(s):
         """noticeTime '2026-12-13 12:13:02' → '2026-12-13'."""
         if not s:
             return None
@@ -195,37 +178,37 @@ class PlapSpider(BaseSpider):
     def run(self, max_pages=None, start_date=None, **kwargs):
         """
         军队采购网: noticeType 留空拿全部分类, 翻到 max_pages.
-        服务器 IP 无反爬, 1s 间隔足够.
+        请求走基类 self.request() → 自动代理池 + 换IP + 限流检测.
         """
         if max_pages is None:
-            max_pages = 30  # 30 × 20 = 600 条/轮 (总量 49087, 跑不完, 但够积极)
+            max_pages = 30  # 30 × 20 = 600 条/轮
         if max_pages > 100:
-            max_pages = 100  # 翻太多容易触发风控 (虽然目前没看到)
+            max_pages = 100
 
         saved_total = 0
         page = 1
         seen_urls = set()
 
         logger.info(
-            f"[军队采购网] 开始采集, max_pages={max_pages}, "
-            f"起始日期={start_date or '(不过滤)'}"
+            f"[{self.name}] 开始采集, max_pages={max_pages}, "
+            f"代理={'启用' if self._use_proxy else '未启用'}"
         )
 
         while page <= max_pages:
-            j = self.fetch_list(curr_page=page)
+            j = self.fetch_list(page=page)
             if not j:
-                logger.error(f"[军队采购网] page={page} API 无响应, 终止")
+                logger.error(f"[{self.name}] page={page} API 无响应, 终止")
                 break
 
             items = j.get("data") or []
             total = j.get("total") or 0
             logger.info(
-                f"[军队采购网] 第 {page}/{max_pages} 页, "
+                f"[{self.name}] 第 {page}/{max_pages} 页, "
                 f"total={total}, 返回 {len(items)} 条"
             )
 
             if not items:
-                logger.info("[军队采购网] 本页无数据, 结束")
+                logger.info(f"[{self.name}] 本页无数据, 结束")
                 break
 
             # 解析 + 去重
@@ -237,13 +220,13 @@ class PlapSpider(BaseSpider):
                 if url_hash in seen_urls:
                     continue
                 seen_urls.add(url_hash)
-                # 可选: 详情页正文 (API 没给 content)
+                # 详情页正文 (API 没给 content, 需进详情页抓)
                 detail = self.fetch_detail(it.pop("_detail_pageurl"))
                 it["content"] = detail.get("content", "")
                 new_items.append(it)
 
             if not new_items:
-                logger.info(f"[军队采购网] page={page} 全部已存在, 继续翻页")
+                logger.info(f"[{self.name}] page={page} 全部已存在, 继续翻页")
                 page += 1
                 time.sleep(1)
                 continue
@@ -254,22 +237,21 @@ class PlapSpider(BaseSpider):
                     n = self.save_bid(it)
                     if n > 0:
                         saved_total += 1
-                        logger.debug(f"[军队采购网] ✓ {it['title'][:40]}")
+                        logger.debug(f"[{self.name}] ✓ {it['title'][:40]}")
                 except Exception as e:
-                    logger.error(f"[军队采购网] 入库异常: {e}")
+                    logger.error(f"[{self.name}] 入库异常: {e}")
 
             page += 1
             time.sleep(1)  # 1s 翻页间隔
 
         logger.info(
-            f"[军队采购网] 采集完成, 共保存 {saved_total} 条 (翻 {page-1} 页)"
+            f"[{self.name}] 采集完成, 共保存 {saved_total} 条 (翻 {page - 1} 页)"
         )
         return saved_total
 
 
 # 模块级自检
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
     spider = PlapSpider()
     count = spider.run(max_pages=2)
     print(f"\nDone: saved {count} records")
