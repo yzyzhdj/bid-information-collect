@@ -311,26 +311,38 @@ def _fix_bid_info_timestamps(cursor):
                 )
 
         if alters:
+            # 关键: 先回填历史 NULL 数据, 再加 NOT NULL + DEFAULT.
+            # 否则 ALTER TABLE ... MODIFY COLUMN ... NOT NULL
+            # 会因现有数据含 NULL 而报 ERROR 1265 Data truncated.
+            nulls_before = 0
+            cursor.execute("SELECT COUNT(*) FROM bid_info WHERE created_at IS NULL OR updated_at IS NULL")
+            row = cursor.fetchone()
+            nulls_before = int(row[0]) if row else 0
+
+            if nulls_before > 0:
+                logger.warning(
+                    f"[表结构自愈] 检测到 {nulls_before} 行时间戳为 NULL, 先回填再改表结构"
+                )
+                cursor.execute(
+                    """
+                    UPDATE bid_info
+                    SET created_at = COALESCE(publish_date, NOW())
+                    WHERE created_at IS NULL
+                    """
+                )
+                cursor.execute(
+                    """
+                    UPDATE bid_info
+                    SET updated_at = COALESCE(created_at, NOW())
+                    WHERE updated_at IS NULL
+                    """
+                )
+
             sql = f"ALTER TABLE bid_info {', '.join(alters)}"
             logger.warning(
                 f"[表结构自愈] bid_info 时间戳列定义偏离, 执行: {sql}"
             )
             cursor.execute(sql)
-            # 历史数据回填: created_at 仍然 NULL 的, 用 publish_date 或 NOW()
-            cursor.execute(
-                """
-                UPDATE bid_info
-                SET created_at = COALESCE(publish_date, NOW())
-                WHERE created_at IS NULL
-                """
-            )
-            cursor.execute(
-                """
-                UPDATE bid_info
-                SET updated_at = COALESCE(created_at, NOW())
-                WHERE updated_at IS NULL
-                """
-            )
             logger.info("[表结构自愈] bid_info 时间戳列已修复, 历史数据已回填")
         else:
             logger.debug("[表结构自愈] bid_info 时间戳列定义正常, 跳过")
