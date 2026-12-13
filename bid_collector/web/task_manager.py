@@ -143,6 +143,11 @@ class SpiderTaskManager:
                 "label": "四川公共资源交易",
                 "description": "采集四川省公共资源交易信息网 ES 全文搜索 API, totalcount=350万, 6 大分类, 正文直接嵌入",
             },
+            {
+                "name": "shandong",
+                "label": "山东公共资源交易",
+                "description": "采集山东省公共资源交易电子服务平台, 首页 SSR 裸发拿列表, 详情页需 Playwright JS click 触发 (TLS 层 IP 级拦截)",
+            },
         ]
         for cfg in spider_configs:
             self._tasks[cfg["name"]] = {
@@ -550,6 +555,7 @@ class SpiderTaskManager:
         "plap":      30,   # 军队采购网 (弱反爬, total=49087, 公开 REST API)
         "hubei":     20,   # 湖北公共资源交易 (3 个 AJAX API, 字段超丰富, 反爬极弱)
         "sichuan":   30,   # 四川公共资源交易 (ES 全文搜索, totalcount=350万, 正文直接带, 反爬极弱)
+        "shandong":  200,  # 山东公共资源交易 (首页 SSR 拿列表, 详情页 Playwright JS click, 反爬中等偏强)
         "industry_news": 20,
     }
 
