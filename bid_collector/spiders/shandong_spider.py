@@ -258,52 +258,61 @@ class ShandongSpider(BaseSpider):
         # 标题 (实测详情页结构: 面包屑 → 标题 → 发布时间 → 来源 → 浏览次数 → 正文)
         title = ""
         # 优先级 1: .content 里第一个 h1/h2 (跳过 strong, 那是面包屑大字号)
-        for sel in ["h1", ".content h1", ".content h2", ".article-title", ".detail-title",
-                     ".news-title", ".title", ".content-title", "[class*='title']"]:
+        for sel in ["h1", ".content h1", ".content h2", ".main h1", ".main .title",
+                     ".article-title", ".detail-title", ".news-title",
+                     ".title", ".content-title", "[class*='title']",
+                     "[class*='head']", "section h1"]:
             try:
                 el = page.query_selector(sel)
                 if el:
                     t = el.inner_text().strip()
                     if t and 5 < len(t) < 200 and "公共资源交易" not in t:
-                        # 排除明显不是标题的: 含面包屑分隔符
-                        if ">" not in t and "/" not in t[:3]:
+                        # 排除面包屑/导航污染
+                        bad_keywords = ["关键词", ">", "首页", "网站地图", "欢迎进入"]
+                        if not any(bk in t for bk in bad_keywords):
                             title = t
                             break
             except Exception:
                 continue
 
         # 优先级 2 (兜底): 从 body.innerText 精确定位标题
-        # 标题位置 = 面包屑最后一段之后, "发布时间" 之前
         if not title:
             try:
                 body_text = page.evaluate("() => document.body.innerText")
-                # 找 "发布时间" 锚点
                 pub_idx = body_text.find("发布时间")
                 if pub_idx > 0:
                     before = body_text[:pub_idx].strip()
                     lines = [l.strip() for l in before.split('\n') if l.strip()]
-                    # 从后往前找第一个像标题的行
                     META_STOPWORDS = ["来源", "网站", "项目编号", "公告发布日期",
                                       "浏览次数", "信息来源", "联系方式",
                                       "招标条件", "项目概况", "一、", "二、",
-                                      "1．", "2．", "3．", "1.", "2.", "3."]
+                                      "1．", "2．", "3．", "1.", "2.", "3.",
+                                      "关键词", "网站地图", "欢迎进入"]
                     for line in reversed(lines):
-                        # 跳过含面包屑符号
                         if ">" in line or "首页" in line and len(line) < 30:
                             continue
-                        # 跳过 meta 行 + 正文序号开头 (1．/一、)
                         if any(m in line for m in META_STOPWORDS):
                             continue
                         if re.match(r'^[\d一二三四五六七八九十]+[．、.\s]', line):
                             continue
-                        # 跳过太短/太长
+                        if "|" in line:  # 导航栏分隔符
+                            continue
                         if 6 < len(line) < 120 and "山东省公共资源交易网" not in line:
                             title = line
                             break
             except Exception:
                 pass
 
-        # 优先级 3: page.title (兜底)
+        # 最后一道防线: 如果 title 明显是导航/面包屑/正文行, 清空
+        if title:
+            bad_patterns = [r'^关键词[：:]', r'[|｜].*[|｜]',  # 导航分隔符
+                            r'^1[．、.]\s*招标', r'^[\d一二]、\s*项目',
+                            r'^欢迎进入', r'^网站地图',
+                            r'包含\s*[一-十]', r'^首页\s*[>→]']
+            if any(re.search(p, title) for p in bad_patterns):
+                title = ""
+            elif title.count(">") >= 1 and len(title) < 80:
+                title = ""
         if not title:
             try:
                 t = page.title()
