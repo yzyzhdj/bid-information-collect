@@ -532,6 +532,7 @@ class SpiderTaskManager:
         "anhui":     30,
         "fujian":    20,
         "jilin":     20,
+        "plap":      30,   # 军队采购网 (弱反爬, total=49087, 公开 REST API)
         "industry_news": 20,
     }
 
