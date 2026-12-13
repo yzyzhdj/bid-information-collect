@@ -99,7 +99,7 @@ PROXY_TIMEOUT = int(os.getenv("PROXY_TIMEOUT", "10"))
 # guangdong 使用 Playwright 浏览器自动化, 不走 requests 代理池, 故不在列表内
 PROXY_SPIDERS = os.getenv(
     "PROXY_SPIDERS",
-    "ccgp,ccgp_zcfg,ggzy,lanzhou,jiangxi,qhggzy,gansu,gansu_nh,anhui,fujian,jilin,plap,industry_news",
+    "ccgp,ccgp_zcfg,ggzy,lanzhou,jiangxi,qhggzy,gansu,gansu_nh,anhui,fujian,jilin,plap,hubei,industry_news",
 )
 
 # ========== DeepSeek 配置 (用于补全采购单位/中标单位概况) ==========

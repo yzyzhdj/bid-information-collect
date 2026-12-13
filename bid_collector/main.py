@@ -17,6 +17,7 @@ from bid_collector.spiders.anhui_spider import AnhuiSpider
 from bid_collector.spiders.fujian_spider import FujianSpider
 from bid_collector.spiders.jilin_spider import JilinSpider
 from bid_collector.spiders.plap_spider import PlapSpider
+from bid_collector.spiders.hubei_spider import HubeiSpider
 
 
 def setup_logging():
@@ -52,6 +53,7 @@ SPIDERS = {
     "fujian": FujianSpider,
     "jilin": JilinSpider,
     "plap": PlapSpider,
+    "hubei": HubeiSpider,
 }
 
 

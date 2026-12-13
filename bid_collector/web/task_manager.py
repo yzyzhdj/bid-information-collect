@@ -133,6 +133,11 @@ class SpiderTaskManager:
                 "label": "军队采购网",
                 "description": "采集军队采购网公开招标/竞争性磋商/单一来源等公告, REST API + 代理池",
             },
+            {
+                "name": "hubei",
+                "label": "湖北公共资源交易",
+                "description": "采集湖北省工程建设招标公告/项目列表/招标计划, 3 个公开 AJAX API, 字段超丰富 (含正文)",
+            },
         ]
         for cfg in spider_configs:
             self._tasks[cfg["name"]] = {
@@ -538,6 +543,7 @@ class SpiderTaskManager:
         "fujian":    20,
         "jilin":     20,
         "plap":      30,   # 军队采购网 (弱反爬, total=49087, 公开 REST API)
+        "hubei":     20,   # 湖北公共资源交易 (3 个 AJAX API, 字段超丰富, 反爬极弱)
         "industry_news": 20,
     }
 
