@@ -190,8 +190,7 @@ class GuangdongSpider(BaseSpider):
         try:
             self._browser = self._launch_browser()
             ctx = self._browser.new_context(
-                user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                           "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                user_agent=self._build_user_agent(),
                 viewport={"width": 1366, "height": 900},
                 locale="zh-CN",
             )
@@ -203,6 +202,28 @@ class GuangdongSpider(BaseSpider):
             # 浏览器启动失败时回收已拉起的驱动, 避免重试堆积 node 进程
             self._close_browser()
             raise
+
+    def _build_user_agent(self):
+        """按实际浏览器版本构造 UA.
+
+        必须与真实内核版本一致: 服务器上 playwright 1.30 配套的是 Chromium 110,
+        若 UA 写死 Chrome/120, 则 JS 指纹 (navigator.userAgent / features) 与 UA 矛盾,
+        会被 WAF 识别为自动化工具。取不到版本时退回 Chromium 110。
+        """
+        version = ""
+        try:
+            version = self._browser.version or ""
+        except Exception:
+            version = ""
+        # version 形如 "110.0.5481.38", 取主版本号
+        major = "110"
+        m = re.match(r"(\d+)\.", version.strip())
+        if m:
+            major = m.group(1)
+        return (
+            f"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            f"(KHTML, like Gecko) Chrome/{major}.0.0.0 Safari/537.36"
+        )
 
     def _launch_browser(self):
         """启动浏览器.
