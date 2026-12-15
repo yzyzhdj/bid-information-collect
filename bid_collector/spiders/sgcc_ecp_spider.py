@@ -54,78 +54,91 @@ class SgccEcpSpider(BaseSpider):
         self._pw = None
         self._ctx = None
 
+    _TABS = ["招标公告及投标邀请书", "采购公告", "竞价公告", "资格预审公告",
+             "推荐中标候选人公示", "中标（成交）结果公告"]
+
     def fetch_list(self, page=1, **kwargs):
-        """Playwright 渲染首页公告区."""
+        """Playwright 渲染首页公告区, 多 tab 逐个扫."""
         self._ensure_browser()
         results = []
         seen = set()
         try:
             page_obj = self._ctx.new_page()
             page_obj.goto(self.BASE_URL, wait_until="domcontentloaded", timeout=20000)
-            page_obj.wait_for_timeout(4000)
+            page_obj.wait_for_timeout(5000)
 
-            # 先定位公告专区 tab
-            for tab in ["招标公告", "采购公告", "变更公告", "结果公告"]:
-                page_obj.evaluate("""(tabName) => {
-                    const tabs = document.querySelectorAll('a, li, span, div');
-                    for (let t of tabs) {
-                        if ((t.innerText || '').trim() === tabName) {
-                            t.click(); break;
+            def _scan_links():
+                return page_obj.evaluate("""() => {
+                    const as = document.querySelectorAll('a');
+                    const res = [];
+                    for (let a of as) {
+                        const t = (a.innerText || '').trim();
+                        const h = (a.href || '');
+                        if (t.length > 10 && /(公告|招标|中标|采购|变更|结果|资格预审|候选人)/.test(t)) {
+                            res.push({t: t.substring(0, 100), h: h});
                         }
                     }
-                }""", tab)
-                page_obj.wait_for_timeout(800)
+                    return res;
+                }""")
 
-            links = page_obj.evaluate("""() => {
-                const as = document.querySelectorAll('a');
-                const res = [];
-                for (let a of as) {
-                    const t = (a.innerText || '').trim();
-                    const h = (a.href || '');
-                    if (t.length > 10 && /(公告|招标|中标|采购|变更|结果|资格预审)/.test(t)) {
-                        res.push({t: t.substring(0, 100), h: h});
-                    }
-                }
-                return res;
-            }""")
+            # 先扫默认 tab (首页"重要通知"区的详情链接)
+            for l in _scan_links():
+                self._collect_link(l, seen, results)
+
+            # 逐个点 tab 扫
+            for tab in self._TABS:
+                try:
+                    page_obj.evaluate("""(tabName) => {
+                        const tabs = document.querySelectorAll('a, li, span, div');
+                        for (let t of tabs) {
+                            if ((t.innerText || '').trim() === tabName) {
+                                t.click(); break;
+                            }
+                        }
+                    }""", tab)
+                    page_obj.wait_for_timeout(1500)
+                    for l in _scan_links():
+                        self._collect_link(l, seen, results)
+                except Exception:
+                    continue
+
             page_obj.close()
-
-            for l in links:
-                url = l["h"]
-                if not url or "javascript:" in url or "#" == url or url.startswith("mailto:"):
-                    continue
-                if not url.startswith("http"):
-                    url = urljoin(self.BASE_URL, url)
-                if url in seen:
-                    continue
-                seen.add(url)
-                if "sgcc.com.cn/" not in url:
-                    continue
-                # 关键: 国网 hash 路由分两类 - 只保留详情路由
-                # ❌ /#/list/list-com/... (列表页, render 不出详情)
-                # ✅ /#/doc/doci-*/... /#/notice/... (详情页, 能渲染 h1+正文)
-                if "/#/list/" in url or "/#/list-" in url:
-                    continue
-
-                title = l["t"]
-                bid_type = "招标公告"
-                if "变更" in title or "更正" in title:
-                    bid_type = "变更公告"
-                elif "中标" in title or "成交" in title or "候选人" in title or "结果" in title:
-                    bid_type = "中标公告"
-                elif "资格预审" in title:
-                    bid_type = "资格预审"
-
-                results.append({
-                    "url": url, "title": title,
-                    "category_name": "国网" + bid_type, "bid_type": bid_type,
-                })
 
         except Exception as e:
             logger.warning("[%s] Playwright list fail: %s" % (self.name, e))
 
         logger.info("[%s] Playwright list got %d links" % (self.name, len(results)))
         return results
+
+    def _collect_link(self, l, seen, results):
+        """校验 + 收集单条链接 (去重 + list hash 过滤 + 分类)."""
+        url = l["h"]
+        if not url or "javascript:" in url or "#" == url or url.startswith("mailto:"):
+            return
+        if not url.startswith("http"):
+            url = urljoin(self.BASE_URL, url)
+        if url in seen:
+            return
+        seen.add(url)
+        if "sgcc.com.cn/" not in url:
+            return
+        # 只保留详情 hash 路由
+        if "/#/list/" in url or "/#/list-" in url:
+            return
+
+        title = l["t"]
+        bid_type = "招标公告"
+        if "变更" in title or "更正" in title:
+            bid_type = "变更公告"
+        elif "中标" in title or "成交" in title or "候选人" in title or "结果" in title:
+            bid_type = "中标公告"
+        elif "资格预审" in title:
+            bid_type = "资格预审"
+
+        results.append({
+            "url": url, "title": title,
+            "category_name": "国网" + bid_type, "bid_type": bid_type,
+        })
 
     def fetch_detail(self, url):
         """Hash 路由 SPA 直接 Playwright, 普通 URL 先试 requests SSR."""
