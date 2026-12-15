@@ -157,13 +157,17 @@ class BocSpider(BaseSpider):
         for body in list_bodies:
             try:
                 j = json.loads(body)
-                data = j.get("data", {})
+                # 中行定制 JSON: respBody.data 才是列表 (不是顶层 data)
+                # 兼容 respBody.data(list) 和 respBody.{list_key}(dict 嵌套) 两种
+                resp_body = j.get("respBody") or {}
+                if not isinstance(resp_body, dict):
+                    resp_body = j  # 兜底: 如果 respBody 不存在, 退回顶层兼容
                 items = []
-                if isinstance(data, list):
-                    items = data
-                elif isinstance(data, dict):
-                    # 可能有 list 字段
-                    for k, v in data.items():
+                raw_data = resp_body.get("data")
+                if isinstance(raw_data, list):
+                    items = raw_data
+                elif isinstance(raw_data, dict):
+                    for k, v in raw_data.items():
                         if isinstance(v, list) and len(v) > 0:
                             items = v
                             break
@@ -219,7 +223,12 @@ class BocSpider(BaseSpider):
 
         try:
             j = json.loads(detail_body_holder[0])
-            data = j.get("data", {})
+            # 中行定制 JSON: respBody.data 才是详情对象
+            data = (j.get("respBody") or j.get("data") or {})
+            # 详情的 respBody 可能直接就是 dict (而非 {data: {...}})
+            # 也可能是 {data: {...}} 嵌套
+            if isinstance(data, dict) and "data" in data and isinstance(data["data"], dict):
+                data = data["data"]
             if not isinstance(data, dict):
                 return None
 
