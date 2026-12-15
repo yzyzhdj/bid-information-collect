@@ -283,7 +283,7 @@ class CcbSpider(BaseSpider):
 
                 bid_data = {
                     "title": detail["title"],
-                    "source_url": detail["source_url"],
+                    "url": detail["source_url"],
                     "content": detail["content"],
                     "publish_date": detail.get("publish_date"),
                     "buyer": detail.get("buyer"),
