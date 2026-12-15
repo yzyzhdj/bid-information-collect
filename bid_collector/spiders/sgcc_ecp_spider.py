@@ -101,6 +101,11 @@ class SgccEcpSpider(BaseSpider):
                 seen.add(url)
                 if "sgcc.com.cn/" not in url:
                     continue
+                # 关键: 国网 hash 路由分两类 - 只保留详情路由
+                # ❌ /#/list/list-com/... (列表页, render 不出详情)
+                # ✅ /#/doc/doci-*/... /#/notice/... (详情页, 能渲染 h1+正文)
+                if "/#/list/" in url or "/#/list-" in url:
+                    continue
 
                 title = l["t"]
                 bid_type = "招标公告"
