@@ -153,6 +153,11 @@ class SpiderTaskManager:
                 "label": "中国铁塔电子采购",
                 "description": "采集中国铁塔电子采购平台 ebid.chinatowercom.cn, 首页 SSR 直接给 5 分类详情链接, requests 直连无反爬",
             },
+            {
+                "name": "china_post",
+                "label": "中国邮政电子采购",
+                "description": "采集中国邮政电子采购与供应平台 cg.11185.cn, 首页 SSR + 列表页翻页, 4 分类, requests 直连无反爬",
+            },
         ]
         for cfg in spider_configs:
             self._tasks[cfg["name"]] = {
@@ -586,6 +591,7 @@ class SpiderTaskManager:
         "sichuan":   30,   # 四川公共资源交易 (ES 全文搜索, totalcount=350万, 正文直接带, 反爬极弱)
         "shandong":  200,  # 山东公共资源交易 (首页 SSR 拿列表, 详情页 Playwright JS click, 反爬中等偏强)
         "china_tower": 50, # 中国铁塔 (首页 SSR 5 分类 × 5 条详情 = 25 条/轮, requests 直连无反爬)
+        "china_post": 30,  # 中国邮政 (首页 SSR + 列表页翻页 4 分类, requests 直连无反爬)
         "industry_news": 20,
     }
 
