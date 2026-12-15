@@ -328,6 +328,24 @@ class ShandongSpider(BaseSpider):
             except Exception:
                 pass
 
+        # 终极兜底: title 还空但 content 有正文 → 从 content 里取第一行非 meta 行
+        META_LINES_STOPWORDS = ["项目编号", "来源", "发布时间", "公告发布日期",
+                                "招标条件", "项目概况", "一、", "1．"]
+        if not title:
+            try:
+                # content 变量稍后才赋值, 这里从 .content 直接读
+                content_el = page.query_selector(".content, .article-content, .detail-content, .TRS_Editor, article")
+                if content_el:
+                    ct = content_el.inner_text().strip()
+                    for line in ct.split('\n'):
+                        line = line.strip()
+                        if 8 < len(line) < 120 and not any(s in line for s in META_LINES_STOPWORDS):
+                            if not re.match(r'^[\d一二三四五六七八九十]+[．、.\s]', line):
+                                title = line
+                                break
+            except Exception:
+                pass
+
         # 正文
         content = ""
         content_selector_used = None
