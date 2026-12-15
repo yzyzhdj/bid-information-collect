@@ -138,15 +138,19 @@ class CrecGecSpider(BaseSpider):
     def _parse_detail_html(self, html, url, title_from_list=None):
         soup = BeautifulSoup(html, "lxml")
 
-        title = title_from_list or ""
-        if not title:
-            for tag in ["h1", "h2", "h3"]:
-                el = soup.find(tag)
-                if el:
-                    t = el.get_text(strip=True)
-                    if t and len(t) > 8:
-                        title = t
-                        break
+        # 始终优先从详情页 h1/h2 取标题 (列表页 a.text 可能是 tab 名/分类名)
+        title = ""
+        for tag in ["h1", "h2", "h3"]:
+            el = soup.find(tag)
+            if el:
+                t = el.get_text(strip=True)
+                if t and len(t) > 8:
+                    title = t
+                    break
+
+        # h1 取不到才回退列表页 title
+        if not title and title_from_list:
+            title = title_from_list
 
         # 日期
         publish_date = None

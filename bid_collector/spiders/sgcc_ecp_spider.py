@@ -142,18 +142,30 @@ class SgccEcpSpider(BaseSpider):
             logger.debug("[%s] detail fail %s: %s" % (self.name, url[:50], e))
             return None
 
+    _BAD_TITLES = {
+        "单一来源采购事前公示", "年度采购计划预安排", "招标公告及投标邀请书",
+        "推荐中标候选人公示", "中标(成交)结果公告", "中标（成交）结果公告",
+        "物资主数据修订公告", "招标公告", "变更公告", "中标公告",
+        "资格预审", "采购公告", "公告", "通知",
+    }
+
     def _parse_detail_html(self, html, url, title_from_list=None):
         soup = BeautifulSoup(html, "lxml")
 
-        title = title_from_list or ""
-        if not title:
-            for tag in ["h1", "h2"]:
-                el = soup.find(tag)
-                if el:
-                    t = el.get_text(strip=True)
-                    if t and len(t) > 8:
-                        title = t
-                        break
+        # 始终优先从详情页 h1/h2 取标题 (列表页 a.text 可能是 tab 名)
+        title = ""
+        for tag in ["h1", "h2"]:
+            el = soup.find(tag)
+            if el:
+                t = el.get_text(strip=True)
+                if t and len(t) > 8 and t not in self._BAD_TITLES:
+                    title = t
+                    break
+
+        # h1 取不到才回退列表页 title
+        if not title and title_from_list:
+            if title_from_list not in self._BAD_TITLES:
+                title = title_from_list
 
         publish_date = None
         text = soup.get_text("\n", strip=True)
