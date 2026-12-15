@@ -30,6 +30,7 @@ from bid_collector.spiders.ccb_spider import CcbSpider
 from bid_collector.spiders.icbc_spider import IcbcSpider
 from bid_collector.spiders.abchina_spider import AbchinaSpider
 from bid_collector.spiders.cmb_spider import CmbSpider
+from bid_collector.spiders.bocom_spider import BocomSpider
 
 
 def setup_logging():
@@ -78,6 +79,7 @@ SPIDERS = {
     "icbc": IcbcSpider,
     "abchina": AbchinaSpider,
     "cmb": CmbSpider,
+    "bocom": BocomSpider,
 }
 
 
