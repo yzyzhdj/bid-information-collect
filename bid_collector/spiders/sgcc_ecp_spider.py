@@ -73,7 +73,9 @@ class SgccEcpSpider(BaseSpider):
                     const res = [];
                     for (let a of as) {
                         const t = (a.innerText || '').trim();
-                        const h = (a.href || '');
+                        // 必须用 getAttribute('href') - a.href 返回浏览器计算后的完整 URL
+                        // 而我们要的是 DOM 原始属性值 '#/doc/doci-win/...'
+                        const h = a.getAttribute('href') || '';
                         if (t.length > 10 && /(公告|招标|中标|采购|变更|结果|资格预审|候选人)/.test(t)) {
                             res.push({t: t.substring(0, 100), h: h});
                         }
@@ -113,17 +115,24 @@ class SgccEcpSpider(BaseSpider):
     def _collect_link(self, l, seen, results):
         """校验 + 收集单条链接 (去重 + list hash 过滤 + 分类)."""
         url = l["h"]
-        if not url or "javascript:" in url or "#" == url or url.startswith("mailto:"):
+        if not url or "javascript:" in url or url.startswith("mailto:"):
             return
-        if not url.startswith("http"):
+        # getAttribute('href') 返回的是相对 hash 路径 '#/doc/...' 或 '#/list/...'
+        # 过滤 list hash (列表路由, 不能渲染详情)
+        if url.startswith("#") and (url.startswith("#/list/") or url.startswith("#/list-")):
+            return
+        # 只保留详情 hash 路由
+        if url.startswith("#") and not (url.startswith("#/doc/") or url.startswith("#/notice/")):
+            return
+        # 补全完整 URL
+        if url.startswith("#"):
+            url = self.BASE_URL.rstrip("/") + "/portal/" + url
+        elif not url.startswith("http"):
             url = urljoin(self.BASE_URL, url)
         if url in seen:
             return
         seen.add(url)
         if "sgcc.com.cn/" not in url:
-            return
-        # 只保留详情 hash 路由
-        if "/#/list/" in url or "/#/list-" in url:
             return
 
         title = l["t"]
