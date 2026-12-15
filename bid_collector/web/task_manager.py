@@ -168,6 +168,36 @@ class SpiderTaskManager:
                 "label": "中国烟草电子采购",
                 "description": "采集中国烟草电子采购平台 cgjy.tobacco.com.cn, 3 分类翻页, 详情 h2 即标题, requests 直连无反爬",
             },
+            {
+                "name": "ccb",
+                "label": "中国建设银行电子采购",
+                "description": "采集建设银行电子采购平台 ibuy.ccb.com, Playwright popup click 模式, 点击公告打开新 tab 获取详情",
+            },
+            {
+                "name": "icbc",
+                "label": "中国工商银行电子采购",
+                "description": "采集工商银行供应商门户 jc.icbc.com.cn, POST 列表 API 获取 JSON, popup 新 tab 渲染详情",
+            },
+            {
+                "name": "abchina",
+                "label": "中国农业银行电子采购",
+                "description": "采集农业银行供应商门户 jc.abchina.com.cn, GET 列表 API 获取 JSON, popup 新 tab 渲染详情",
+            },
+            {
+                "name": "cmb",
+                "label": "招商银行电子采购",
+                "description": "采集招商银行电子采购平台, Vue SPA 渲染后直接提取 a 标签, Playwright goto 详情页渲染",
+            },
+            {
+                "name": "bocom",
+                "label": "交通银行智采平台",
+                "description": "采集交通银行智采平台 bocom-gys.bankcomm.com, Playwright 拦截列表 API + requests POST 详情 API",
+            },
+            {
+                "name": "boc",
+                "label": "中国银行集中采购平台",
+                "description": "采集中国银行集中采购平台 ctpch.fmscop.bankofchina.com, Playwright 拦截 SPA API (银行级 respBody.data 包装) + goto hash 详情",
+            },
         ]
         for cfg in spider_configs:
             self._tasks[cfg["name"]] = {
@@ -605,6 +635,13 @@ class SpiderTaskManager:
         "shudao":     20,  # 蜀道集团 (列表页 SSR 10 条, requests 直连无反爬)
         "tobacco":    30,  # 中国烟草 (3 分类翻页, 详情 h2 即标题, requests 直连无反爬)
         "industry_news": 20,
+        # 6 大银行采购平台 (全部 Playwright SPA 模式, 反爬较弱, 详情靠 Playwright 渲染)
+        "ccb":        30,  # 建设银行 (popup click 模式, 30 页足够覆盖最新公告)
+        "icbc":       30,  # 工商银行 (POST 列表 API, popup 详情)
+        "abchina":    30,  # 农业银行 (GET 列表 API, popup 详情)
+        "cmb":        30,  # 招商银行 (Vue SPA, a 标签直接提取, Playwright goto 详情)
+        "bocom":      30,  # 交通银行 (Playwright 拦截列表 API + requests POST 详情)
+        "boc":        30,  # 中国银行 (Playwright 拦截 respBody.data + goto hash 详情)
     }
 
     def _run_spider(self, name, max_pages, start_date=None):
