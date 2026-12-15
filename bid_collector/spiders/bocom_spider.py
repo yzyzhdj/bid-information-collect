@@ -1,15 +1,15 @@
-
 # -*- coding: utf-8 -*-
 """
 交通银行 - 智采平台供应商门户
 URL: https://bocom-gys.bankcomm.com/espuser/login
 
 技术链路:
-  列表: Playwright 渲染 → 拦截 GET /espddw/api/news/login/index
+  列表: Playwright 渲染入口页 → 拦截 GET /espddw/api/news/login/index
         → espNewsList01 (普通公告) + espNewsList02 (招标/采购/结果公告)
-        → newsId (SHA256), title, publishTime (ms), newsTypeCn
-  详情: Playwright 点击公告 → SPA 同页路由渲染 → body 直接有完整内容
-  解析: body 里公告详情块抽 title + date + 正文
+        → newsId (SHA256), title, publishTime (ms), newsTypeCn, purchaser
+  详情: 同一个 page 里循环点击公告 → SPA 同页路由渲染 → body 直接有完整内容
+        → 点 "返回" 或重新 goto 入口页回到列表, 继续下一条
+  解析: body 里 "公告详情" 标题块抽 title + date + 正文
 
 反爬: 无
 """
@@ -26,19 +26,26 @@ from .base import BaseSpider, clean_content
 logger = logging.getLogger(__name__)
 
 BOCOM_BASE = "https://bocom-gys.bankcomm.com"
-BOCOM_LIST_URL = BOCOM_BASE + "/espuser/ogin"  # 登录页 (入口)
-BOCOM_LIST_API = BOCOM_BASE + "/espddw/api/news/login/index"
+BOCOM_LIST_URL = BOCOM_BASE + "/espuser/ogin"
+
 
 def _parse_ms_timestamp(ts_ms) -> str:
-    """交行 publishTime 是毫秒时间戳 → YYYY-MM-DD"""
     if not ts_ms:
         return ""
     try:
         ts = int(ts_ms) / 1000
-        dt = datetime.fromtimestamp(ts)
-        return dt.strftime("%Y-%m-%d")
+        return datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
     except Exception:
         return ""
+
+
+# newsTypeCn → bid_type
+TYPE_MAP = {
+    "01": ("其他", None),          # 普通公告
+    "02": ("招标公告", None),       # 采购公告
+    "03": ("中标结果公告", None),    # 结果公告
+}
+
 
 class BocomSpider(BaseSpider):
     """交通银行 - 智采平台供应商门户爬虫"""
@@ -82,138 +89,116 @@ class BocomSpider(BaseSpider):
             pass
         self._ctx = self._browser = self._pw = None
 
-    # ---------- 列表获取 (Playwright 拦截 API) ----------
-    def fetch_list(self, max_pages: int = 30) -> List[Dict]:
-        self._ensure_browser()
-        page = self._ctx.new_page()
-
+    # ---------- 在同一个 page 里: 加载列表 + 循环点详情 ----------
+    def _load_list_page(self, page) -> List[Dict]:
+        """goto 入口页 → 拦截列表 API → 返回公告列表"""
         api_bodies = []
         def on_resp(resp):
             if 'espddw/api/news/login/index' in resp.url:
-                try:
-                    body = resp.text()
-                    if body:
-                        api_bodies.append(body)
-                except Exception:
-                    pass
+                try: api_bodies.append(resp.text())
+                except: pass
         self._ctx.on('response', on_resp)
 
-        try:
-            page.goto(BOCOM_LIST_URL, wait_until='networkidle', timeout=25000)
-            page.wait_for_timeout(2000)
+        page.goto(BOCOM_LIST_URL, wait_until='networkidle', timeout=25000)
+        page.wait_for_timeout(2000)
 
-            if not api_bodies:
-                logger.warning(f"[{self.name}] 未拦截到列表 API")
-                return []
+        all_items = []
+        for body in api_bodies:
+            try:
+                j = json.loads(body)
+                data = j.get("data", {})
+                if isinstance(data, dict):
+                    for list_key in ["espNewsList01", "espNewsList02"]:
+                        for item in (data.get(list_key) or []):
+                            all_items.append({
+                                "newsId": item.get("newsId", ""),
+                                "title": item.get("title", "").strip(),
+                                "publish_date": _parse_ms_timestamp(item.get("publishTime")),
+                                "newsType": item.get("newsType", ""),
+                                "newsTypeCn": item.get("newsTypeCn", ""),
+                                "purchaser": item.get("purchaser", ""),
+                            })
+            except Exception as e:
+                logger.warning(f"[{self.name}] API 解析失败: {str(e)[:60]}")
 
-            # 解析 API 响应
-            all_items = []
-            for body in api_bodies:
-                try:
-                    j = json.loads(body)
-                    data = j.get("data", {})
-                    if isinstance(data, dict):
-                        # espNewsList01 普通公告, espNewsList02 招标/采购/结果
-                        for list_key in ["espNewsList01", "espNewsList02"]:
-                            items = data.get(list_key) or []
-                            if isinstance(items, list):
-                                for item in items:
-                                    all_items.append({
-                                        "newsId": item.get("newsId", ""),
-                                        "title": item.get("title", "").strip(),
-                                        "publish_date": _parse_ms_timestamp(item.get("publishTime")),
-                                        "newsTypeCn": item.get("newsTypeCn", ""),
-                                        "purchaser": item.get("purchaser", ""),
-                                    })
-                except Exception as e:
-                    logger.warning(f"[{self.name}] API 解析失败: {str(e)[:60]}")
+        # 去重
+        seen = set()
+        unique = []
+        for item in all_items:
+            nid = item.get("newsId", "")
+            if nid and nid not in seen and item.get("title"):
+                seen.add(nid)
+                unique.append(item)
 
-            # 去重
-            seen = set()
-            unique = []
-            for item in all_items:
-                nid = item.get("newsId", "")
-                if nid and nid not in seen and item.get("title"):
-                    seen.add(nid)
-                    unique.append(item)
+        logger.info(f"[{self.name}] 列表: {len(all_items)} → 去重 {len(unique)}")
+        return unique
 
-            logger.info(f"[{self.name}] 列表获取: {len(all_items)} → 去重后 {len(unique)} 条")
-            return unique[:max_pages]
-
-        except Exception as e:
-            logger.error(f"[{self.name}] 列表获取失败: {e}")
-            return []
-        finally:
-            try: page.close()
-            except Exception: pass
-
-    # ---------- 详情获取 (Playwright SPA 同页点击渲染) ----------
-    def fetch_detail_via_click(self, title_contains: str) -> Optional[Dict]:
-        """
-        新开 page → 回到列表页 → 用标题匹配找 <a> 点 → 等 SPA 渲染 → content() 拿 HTML
-        """
-        self._ensure_browser()
-        page = self._ctx.new_page()
-
-        try:
-            page.goto(BOCOM_LIST_URL, wait_until='networkidle', timeout=25000)
-            page.wait_for_timeout(2000)
-
-            # 用 JS 在页面上找含指定标题的公告 <a>
-            result = page.evaluate("""(targetTitle) => {
-                var as = document.querySelectorAll('a');
-                for (var a of as) {
-                    var t = (a.innerText || '').trim();
-                    // 模糊匹配 (标题可能有下划线/括号差异)
-                    if (targetTitle.includes(t.substring(0, 20)) || t.includes(targetTitle.substring(0, 20))) {
-                        try { a.click(); return {clicked: true, t: t}; } catch(e) {}
-                    }
+    def _click_announcement(self, page, target_title: str) -> Optional[Dict]:
+        """在当前 page 里点公告 → 等 SPA 渲染 → 返回 html+url+body_text"""
+        result = page.evaluate("""(targetTitle) => {
+            var as = document.querySelectorAll('a');
+            // 精确匹配
+            for (var a of as) {
+                var t = (a.innerText || '').trim();
+                if (t === targetTitle) {
+                    try { a.click(); return {ok: true, t: t}; } catch(e) {}
                 }
-                // 兜底: 第一和第二个 <a> 不是公告, 试前 8 个
-                var count = 0;
-                for (var a of as) {
-                    var t = (a.innerText || '').trim();
-                    if (t.length > 15 && /(公告|招标|中标|采购|结果|公示)/.test(t)) {
-                        try { a.click(); return {clicked: true, t: t}; } catch(e) {}
-                        count++;
-                        if (count >= 3) break;
-                    }
+            }
+            // 模糊匹配 (前 20 字符)
+            var prefix = targetTitle.substring(0, 20);
+            for (var a of as) {
+                var t = (a.innerText || '').trim();
+                if (t.includes(prefix) || prefix.includes(t.substring(0, 15))) {
+                    try { a.click(); return {ok: true, t: t}; } catch(e) {}
                 }
-                return {clicked: false};
-            }""", title_contains)
+            }
+            return {ok: false};
+        }""", target_title)
 
-            if not result.get("clicked"):
-                logger.debug(f"[{self.name}] 找不到可点击公告 title={title_contains[:30]}")
-                return None
-
-            # 等 SPA 渲染详情
-            page.wait_for_timeout(3000)
-
-            # 拿 body 文本和 HTML
-            html = page.content()
-            body_text = page.evaluate("() => document.body.innerText.substring(0, 2000)")
-            real_url = page.url
-
-            if not html or len(html) < 500:
-                return None
-
-            return {"html": html, "body_text": body_text, "url": real_url}
-
-        except Exception as e:
-            logger.warning(f"[{self.name}] 详情获取失败: {str(e)[:80]}")
+        if not result.get("ok"):
             return None
-        finally:
-            try: page.close()
-            except Exception: pass
+
+        page.wait_for_timeout(2500)
+
+        html = page.content()
+        body_text = page.evaluate("() => document.body.innerText.substring(0, 2000)")
+        real_url = page.url
+
+        if not html or len(html) < 500:
+            return None
+
+        return {"html": html, "body_text": body_text, "url": real_url}
+
+    def _back_to_list(self, page):
+        """点返回按钮或重新加载列表页"""
+        # 先试点 "返回" 按钮
+        back_ok = page.evaluate("""() => {
+            var as = document.querySelectorAll('a,button,span,div');
+            for (var el of as) {
+                var t = (el.innerText || '').trim();
+                if (t === '返回' || t === '返回列表' || t === '← 返回') {
+                    try { el.click(); return true; } catch(e) {}
+                }
+            }
+            return false;
+        }""")
+        if back_ok:
+            page.wait_for_timeout(1500)
+            return True
+
+        # 兜底: 直接刷新入口页
+        page.goto(BOCOM_LIST_URL, wait_until='networkidle', timeout=25000)
+        page.wait_for_timeout(2000)
+        return True
 
     # ---------- 详情解析 ----------
     def _parse_detail_html(self, html: str, body_text: str, url: str,
                            title_from_list: str = "", publish_date_from_list: str = "",
-                           news_type_cn: str = "", purchaser_from_list: str = "") -> Dict:
+                           news_type: str = "", purchaser_from_list: str = "") -> Dict:
         from bs4 import BeautifulSoup
         soup = BeautifulSoup(html, "lxml")
 
-        # 标题: body 文本里 "公告详情" 之后第一行非空
+        # 标题
         title = ""
         lines = body_text.split("\n")
         in_detail = False
@@ -227,18 +212,16 @@ class BocomSpider(BaseSpider):
             if in_detail and not title:
                 title = line
                 break
-
         if not title:
             for line in lines:
                 line = line.strip()
-                if line and len(line) > 10 and line != title_from_list:
+                if line and len(line) > 10 and "公告详情" not in line:
                     title = line
                     break
-
         if not title:
             title = title_from_list
 
-        # 日期: body 文本里的 YYYY-MM-DD 或 YYYY/MM/DD
+        # 日期
         pub_date = ""
         dm = re.search(r'(20\d{2}[-/年]\d{1,2}[-/月]\d{1,2}日?)', body_text)
         if dm:
@@ -246,23 +229,14 @@ class BocomSpider(BaseSpider):
         if not pub_date:
             pub_date = publish_date_from_list
 
-        # 公告类型映射
-        bid_type = None
-        notice_nature = None
-        tc = (news_type_cn or "") + title
-        if "结果公告" in tc or "中标" in tc and "公示" in tc:
-            bid_type = "中标结果公告"
-        elif "结果" in tc:
-            bid_type = "采购结果公告"
-        elif "变更" in tc:
-            bid_type = "招标公告"
-            notice_nature = "变更公告"
-        elif "采购公告" in tc or "招标" in tc:
-            bid_type = "招标公告"
-        elif "征集" in tc:
-            bid_type = "资格预审公告"
-        elif "处罚" in tc or "普通公告" in tc:
-            bid_type = "其他"
+        # 公告类型
+        bid_type, notice_nature = TYPE_MAP.get(news_type, (None, None))
+        if not bid_type:
+            if "变更" in title or "更正" in title:
+                bid_type = "招标公告"
+                notice_nature = "变更公告"
+            elif "处罚" in title or "告知函" in title:
+                bid_type = "其他"
 
         # 采购人
         buyer = purchaser_from_list
@@ -271,14 +245,14 @@ class BocomSpider(BaseSpider):
                 line = line.strip()
                 for kw in ["招标人名称", "采购人", "建设单位", "招标人"]:
                     if kw in line:
-                        m = re.search(r'(?:%s)[:：]\s*(.+?)(?:\s|$|\(|【|，)' % re.escape(kw), line)
+                        m = re.search(r'(?:%s)[:：]\s*(.+?)(?:\s|$|\(|【|，|；)' % re.escape(kw), line)
                         if m:
                             buyer = m.group(1).strip()[:50]
                             break
                 if buyer:
                     break
 
-        # 正文: 详情块里的内容
+        # 正文
         content = clean_content(soup)
 
         return {
@@ -295,59 +269,86 @@ class BocomSpider(BaseSpider):
     def run(self, max_pages: int = 30, **kwargs) -> Dict:
         logger.info(f"[{self.name}] ====== 开始采集 (max_pages={max_pages}) =====")
 
-        list_items = self.fetch_list(max_pages=max_pages)
-        if not list_items:
-            logger.warning(f"[{self.name}] fetch_list 返回空")
+        self._ensure_browser()
+        page = self._ctx.new_page()
+
+        try:
+            # 1. 加载列表 + 拦截 API
+            list_items = self._load_list_page(page)
+            if not list_items:
+                logger.warning(f"[{self.name}] fetch_list 返回空")
+                return {"total": 0, "saved": 0, "failed": 0}
+
+            list_items = list_items[:max_pages]
+            saved = 0
+            failed = 0
+
+            for idx, item in enumerate(list_items, 1):
+                list_title = item.get("title", "")
+                logger.info(f"[{self.name}] ====== [{idx}/{len(list_items)}] {list_title[:50]} =====")
+
+                # 2. 在同一个 page 里点详情
+                detail_result = self._click_announcement(page, list_title)
+                if not detail_result:
+                    logger.debug(f"[{self.name}] 点不到详情")
+                    failed += 1
+                    # 确保回到列表页
+                    self._back_to_list(page)
+                    continue
+
+                # 检查 body 有没有 "无权访问" (SPA 状态丢失)
+                body_check = detail_result.get("body_text", "")
+                if "无权访问" in body_check or "抱歉" in body_check[:30]:
+                    logger.warning(f"[{self.name}] SPA 状态丢失, 刷新列表重试")
+                    # 强制刷新页面 (重新拦截列表 API)
+                    self._back_to_list(page)
+                    failed += 1
+                    continue
+
+                try:
+                    detail = self._parse_detail_html(
+                        detail_result["html"],
+                        body_check,
+                        detail_result["url"],
+                        title_from_list=list_title,
+                        publish_date_from_list=item.get("publish_date", ""),
+                        news_type=item.get("newsType", ""),
+                        purchaser_from_list=item.get("purchaser", ""),
+                    )
+
+                    bid_data = {
+                        "title": detail["title"],
+                        "url": detail["source_url"],
+                        "content": detail["content"],
+                        "publish_date": detail.get("publish_date"),
+                        "buyer": detail.get("buyer"),
+                        "source_platform": self.source,
+                        "bid_type": detail.get("bid_type"),
+                        "notice_nature": detail.get("notice_nature"),
+                    }
+
+                    ok = self.save_bid(bid_data)
+                    if ok:
+                        saved += 1
+                        logger.info(f"[{self.name}] ✓ [{idx}/{len(list_items)}] {list_title[:50]}")
+                    else:
+                        logger.debug(f"[{self.name}] 跳过重复 [{idx}]")
+
+                except Exception as e:
+                    logger.warning(f"[{self.name}] [{idx}] 解析失败: {str(e)[:80]}")
+                    failed += 1
+
+                # 3. 回到列表页
+                self._back_to_list(page)
+                time.sleep(0.5)
+
+            logger.info(f"[{self.name}] done: total={len(list_items)} saved={saved} failed={failed}")
+            return {"total": len(list_items), "saved": saved, "failed": failed}
+
+        except Exception as e:
+            logger.error(f"[{self.name}] 运行异常: {e}")
             return {"total": 0, "saved": 0, "failed": 0}
-
-        saved = 0
-        failed = 0
-
-        for idx, item in enumerate(list_items, 1):
-            list_title = item.get("title", "")
-            logger.info(f"[{self.name}] ====== 处理进度 {idx}/{len(list_items)}: {list_title[:50]} =====")
-
-            detail_result = self.fetch_detail_via_click(list_title)
-            if not detail_result:
-                failed += 1
-                continue
-
-            try:
-                detail = self._parse_detail_html(
-                    detail_result["html"],
-                    detail_result.get("body_text", ""),
-                    detail_result["url"],
-                    title_from_list=list_title,
-                    publish_date_from_list=item.get("publish_date", ""),
-                    news_type_cn=item.get("newsTypeCn", ""),
-                    purchaser_from_list=item.get("purchaser", ""),
-                )
-
-                bid_data = {
-                    "title": detail["title"],
-                    "url": detail["source_url"],
-                    "content": detail["content"],
-                    "publish_date": detail.get("publish_date"),
-                    "buyer": detail.get("buyer"),
-                    "source_platform": self.source,
-                    "bid_type": detail.get("bid_type"),
-                    "notice_nature": detail.get("notice_nature"),
-                }
-
-                ok = self.save_bid(bid_data)
-                if ok:
-                    saved += 1
-                    logger.info(f"[{self.name}] ✓ [{idx}/{len(list_items)}] {list_title[:50]}")
-                else:
-                    logger.debug(f"[{self.name}] 跳过重复 [{idx}]")
-
-            except Exception as e:
-                logger.warning(f"[{self.name}] [{idx}] detail parse failed: {str(e)[:80]}")
-                failed += 1
-
-            time.sleep(0.5)
-
-        self._close_browser()
-
-        logger.info(f"[{self.name}] done: total={len(list_items)} saved={saved} failed={failed}")
-        return {"total": len(list_items), "saved": saved, "failed": failed}
+        finally:
+            try: page.close()
+            except Exception: pass
+            self._close_browser()
