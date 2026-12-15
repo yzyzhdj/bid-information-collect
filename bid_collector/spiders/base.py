@@ -493,6 +493,35 @@ def clean_title(title):
     return s if s else title
 
 
+def _normalize_title_for_dedup(title):
+    """标题标准化 (用于跨 channel/跨 URL 的重复检测)
+
+    - 剥 HTML 标签 + 解 HTML 实体
+    - 全角括号 → 半角, 全角空格 → 半角
+    - 压缩连续空白
+    - 去首尾空白
+
+    输入: '安阳市行政事业单位国有资产（147期）&nbsp;'
+    输出: '安阳市行政事业单位国有资产(147期)'
+    """
+    if not title:
+        return ""
+    s = str(title)
+    # 解 HTML 实体
+    s = _decode_html_entities(s)
+    # 剥 HTML 标签
+    s = _HTML_TAG_RE.sub("", s)
+    # 全角 → 半角 (括号/空格)
+    s = s.replace("（", "(").replace("）", ")")
+    s = s.replace("【", "[").replace("】", "]")
+    s = s.replace("　", " ")  # 全角空格
+    # 统一引号
+    s = s.replace("“", '"').replace("”", '"').replace("‘", "'").replace("’", "'")
+    # 压缩空白
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
 def has_html_in_title(title):
     """检查标题是否仍含有 HTML 标签/实体 (未被正确清理)"""
     if not title:
@@ -687,8 +716,29 @@ class BaseSpider(ABC):
             "SELECT id FROM bid_info WHERE url_hash = %s", (url_hash,)
         )
         if existing:
-            logger.debug(f"[{self.name}] 跳过已存在: {bid_data['title'][:30]}")
+            logger.debug(f"[{self.name}] 跳过已存在 (url_hash): {bid_data['title'][:30]}")
             return False
+
+        # 二次去重: 同一公告可能因多分类/多渠道用不同 URL 入库
+        # (如 ggzy.gov.cn 同一公告同时出现在 政府采购 b41000/ 和 工程建设 b42000/)
+        # 标准化 title (去空白/HTML 实体/全半角), 再按 title + source 查
+        raw_title = bid_data.get("title", "")
+        source_val = bid_data.get("source", self.name)
+        try:
+            norm_title = _normalize_title_for_dedup(raw_title)
+            if norm_title and len(norm_title) > 6:
+                # 用标准化后的 title 去查 (因为入库时也用 norm_title 回填)
+                existing2 = db_manager.query_one(
+                    "SELECT id FROM bid_info WHERE title = %s AND source = %s LIMIT 1",
+                    (norm_title, source_val)
+                )
+                if existing2:
+                    logger.info(f"[{self.name}] 跳过已存在 (title 重复): {raw_title[:30]}")
+                    return False
+                # 回填标准化后的 title → 确保下次进来精确匹配有效
+                bid_data["title"] = norm_title
+        except Exception:
+            pass  # 二次去重失败不阻塞主流程
 
         title = bid_data.get("title", "")
         if "国土成交" in title:
