@@ -43,8 +43,8 @@ class CcbSpider(BaseSpider):
         'Copyright', '版权所有', 'China Construction Bank',
     ]
 
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
+    def __init__(self):
+        super().__init__(self.source)
         self._pw = None
         self._browser = None
         self._ctx = None
