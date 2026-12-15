@@ -1,0 +1,239 @@
+"""
+国家电网新一代电子商务平台 ECP2.0
+https://ecp.sgcc.com.cn/
+
+技术链路 (服务器端验证):
+  列表: Playwright 渲染, kw_links=67, h1=True (标题正确)
+  详情: 待 SSR 探测, 当前先用 PW 兜底, requests 成功则自动切换
+  反爬: 无明显拦截
+"""
+import re
+import time
+from datetime import datetime
+from urllib.parse import urljoin
+from bs4 import BeautifulSoup
+from loguru import logger
+
+from bid_collector.spiders.base import BaseSpider, clean_content
+from bid_collector.config import HEADERS
+
+
+class SgccEcpSpider(BaseSpider):
+    SOURCE = "国家电网电子商务平台"
+    BASE_URL = "https://ecp.sgcc.com.cn/"
+
+    def __init__(self):
+        super().__init__(self.SOURCE)
+        self._pw = None
+        self._browser = None
+        self._ctx = None
+
+    def parse_list(self, html_or_dict): return []
+    def parse_detail(self, html, url): return {}
+
+    def _ensure_browser(self):
+        if self._browser:
+            return
+        from playwright.sync_api import sync_playwright
+        self._pw = sync_playwright().start()
+        self._browser = self._pw.chromium.launch(headless=True)
+        self._ctx = self._browser.new_context(
+            user_agent=HEADERS["User-Agent"],
+            viewport={"width": 1280, "height": 800},
+        )
+
+    def _close_browser(self):
+        try:
+            if self._browser:
+                self._browser.close()
+            if self._pw:
+                self._pw.stop()
+        except Exception:
+            pass
+        self._browser = None
+        self._pw = None
+        self._ctx = None
+
+    def fetch_list(self, page=1, **kwargs):
+        """Playwright 渲染首页公告区."""
+        self._ensure_browser()
+        results = []
+        seen = set()
+        try:
+            page_obj = self._ctx.new_page()
+            page_obj.goto(self.BASE_URL, wait_until="domcontentloaded", timeout=20000)
+            page_obj.wait_for_timeout(4000)
+
+            # 先定位公告专区 tab
+            for tab in ["招标公告", "采购公告", "变更公告", "结果公告"]:
+                page_obj.evaluate("""(tabName) => {
+                    const tabs = document.querySelectorAll('a, li, span, div');
+                    for (let t of tabs) {
+                        if ((t.innerText || '').trim() === tabName) {
+                            t.click(); break;
+                        }
+                    }
+                }""", tab)
+                page_obj.wait_for_timeout(800)
+
+            links = page_obj.evaluate("""() => {
+                const as = document.querySelectorAll('a');
+                const res = [];
+                for (let a of as) {
+                    const t = (a.innerText || '').trim();
+                    const h = (a.href || '');
+                    if (t.length > 10 && /(公告|招标|中标|采购|变更|结果|资格预审)/.test(t)) {
+                        res.push({t: t.substring(0, 100), h: h});
+                    }
+                }
+                return res;
+            }""")
+            page_obj.close()
+
+            for l in links:
+                url = l["h"]
+                if not url or "javascript:" in url or "#" == url or url.startswith("mailto:"):
+                    continue
+                if not url.startswith("http"):
+                    url = urljoin(self.BASE_URL, url)
+                if url in seen:
+                    continue
+                seen.add(url)
+                if "sgcc.com.cn/" not in url:
+                    continue
+
+                title = l["t"]
+                bid_type = "招标公告"
+                if "变更" in title or "更正" in title:
+                    bid_type = "变更公告"
+                elif "中标" in title or "成交" in title or "候选人" in title or "结果" in title:
+                    bid_type = "中标公告"
+                elif "资格预审" in title:
+                    bid_type = "资格预审"
+
+                results.append({
+                    "url": url, "title": title,
+                    "category_name": "国网" + bid_type, "bid_type": bid_type,
+                })
+
+        except Exception as e:
+            logger.warning("[%s] Playwright list fail: %s" % (self.name, e))
+
+        logger.info("[%s] Playwright list got %d links" % (self.name, len(results)))
+        return results
+
+    def fetch_detail(self, url):
+        """先 requests SSR, 失败回退 Playwright."""
+        try:
+            r = self.session.get(url, headers=HEADERS, timeout=12, allow_redirects=True)
+            if r.status_code == 200 and len(r.text) > 3000:
+                return ("requests", r.text)
+        except Exception:
+            pass
+        try:
+            self._ensure_browser()
+            page_obj = self._ctx.new_page()
+            page_obj.goto(url, wait_until="domcontentloaded", timeout=15000)
+            page_obj.wait_for_timeout(2000)
+            html = page_obj.content()
+            page_obj.close()
+            return ("pw", html)
+        except Exception as e:
+            logger.debug("[%s] detail fail %s: %s" % (self.name, url[:50], e))
+            return None
+
+    def _parse_detail_html(self, html, url, title_from_list=None):
+        soup = BeautifulSoup(html, "lxml")
+
+        title = title_from_list or ""
+        if not title:
+            for tag in ["h1", "h2"]:
+                el = soup.find(tag)
+                if el:
+                    t = el.get_text(strip=True)
+                    if t and len(t) > 8:
+                        title = t
+                        break
+
+        publish_date = None
+        text = soup.get_text("\n", strip=True)
+        m = re.search(r"(?:发布|信息|公告)时间[：:]\s*(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}日?)", text)
+        if not m:
+            m = re.search(r"(\d{4}[-/年]\d{1,2}[-/月]\d{1,2}日?)", text[:1500])
+        if m:
+            ds = m.group(1).replace("年", "-").replace("月", "-").replace("日", "").replace("/", "-")
+            try:
+                publish_date = datetime.strptime(ds, "%Y-%m-%d").strftime("%Y-%m-%d")
+            except ValueError:
+                pass
+
+        content = ""
+        for sel in [".content", ".article", ".detail", "#content", ".news-content", ".TRS_Editor", ".notice-content", ".margin-t-15"]:
+            el = soup.select_one(sel)
+            if el:
+                c = clean_content(el)
+                if c and len(c) > 100:
+                    content = c
+                    break
+
+        buyer = None
+        for kw in ["招标人", "采购人", "发包人", "建设单位", "招标代理机构"]:
+            m = re.search(r"%s[：:]\s*([^\s<、，,；;（(]{2,50})" % kw, text)
+            if m:
+                buyer = m.group(1).strip()
+                break
+
+        return {
+            "title": title, "content": content, "publish_date": publish_date,
+            "buyer": buyer, "category": "电力能源",
+        }
+
+    def run(self, max_pages=50, start_date=None, **kwargs):
+        list_items = self.fetch_list()
+        if not list_items:
+            self._close_browser()
+            logger.warning("[%s] no list" % self.name)
+            return 0
+
+        # 去重 + 截断
+        seen_urls = set()
+        unique = []
+        for it in list_items:
+            if it["url"] not in seen_urls:
+                seen_urls.add(it["url"])
+                unique.append(it)
+        list_items = unique[:max_pages]
+
+        logger.info("[%s] collecting %d details" % (self.name, len(list_items)))
+        saved = 0
+        for idx, item in enumerate(list_items, 1):
+            try:
+                res = self.fetch_detail(item["url"])
+                if not res:
+                    continue
+                source, html = res
+                detail = self._parse_detail_html(html, item["url"], title_from_list=item["title"])
+                if not detail or not detail.get("title"):
+                    continue
+
+                bid_data = {
+                    "url": item["url"],
+                    "title": detail["title"],
+                    "content": detail.get("content", ""),
+                    "publish_date": detail.get("publish_date"),
+                    "category": detail.get("category"),
+                    "notice_nature": item.get("bid_type", "招标公告"),
+                    "buyer": detail.get("buyer"),
+                }
+                if self.save_bid(bid_data):
+                    saved += 1
+                    src_tag = "[PW]" if source == "pw" else "[RQ]"
+                    logger.info("[%s] ✓ %s [%d/%d] %s %s" % (
+                        self.name, src_tag, idx, len(list_items), item.get("category_name", ""), detail["title"][:50]))
+            except Exception as e:
+                logger.warning("[%s] [%d] err: %s" % (self.name, idx, e))
+            time.sleep(0.5)
+
+        self._close_browser()
+        logger.info("[%s] ========== DONE ==========\n  total: %d, saved: %d" % (self.name, len(list_items), saved))
+        return saved

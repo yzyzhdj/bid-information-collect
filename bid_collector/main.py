@@ -24,6 +24,8 @@ from bid_collector.spiders.china_tower_spider import ChinaTowerSpider
 from bid_collector.spiders.china_post_spider import ChinaPostSpider
 from bid_collector.spiders.shudao_spider import ShudaoSpider
 from bid_collector.spiders.tobacco_spider import TobaccoSpider
+from bid_collector.spiders.crecgec_spider import CrecGecSpider
+from bid_collector.spiders.sgcc_ecp_spider import SgccEcpSpider
 
 
 def setup_logging():
@@ -66,6 +68,8 @@ SPIDERS = {
     "china_post": ChinaPostSpider,
     "shudao": ShudaoSpider,
     "tobacco": TobaccoSpider,
+    "crecgec": CrecGecSpider,
+    "sgcc_ecp": SgccEcpSpider,
 }
 
 
