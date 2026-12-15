@@ -72,9 +72,10 @@ class BocSpider(BaseSpider):
         self._ctx = None
 
     # ---------- BaseSpider 抽象方法占位 ----------
+    def fetch_list(self, page=1, **kwargs): return []
     def parse_list(self, html): return []
-    def parse_detail(self, html, url): return {}
     def fetch_detail(self, url): return None
+    def parse_detail(self, html, url): return {}
 
     # ---------- Playwright 上下文 ----------
     def _ensure_browser(self):
