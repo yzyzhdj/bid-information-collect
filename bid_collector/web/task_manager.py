@@ -148,6 +148,11 @@ class SpiderTaskManager:
                 "label": "山东公共资源交易",
                 "description": "采集山东省公共资源交易电子服务平台, 首页 SSR 裸发拿列表, 详情页需 Playwright JS click 触发 (TLS 层 IP 级拦截)",
             },
+            {
+                "name": "china_tower",
+                "label": "中国铁塔电子采购",
+                "description": "采集中国铁塔电子采购平台 ebid.chinatowercom.cn, 首页 SSR 直接给 5 分类详情链接, requests 直连无反爬",
+            },
         ]
         for cfg in spider_configs:
             self._tasks[cfg["name"]] = {
@@ -580,6 +585,7 @@ class SpiderTaskManager:
         "hubei":     20,   # 湖北公共资源交易 (3 个 AJAX API, 字段超丰富, 反爬极弱)
         "sichuan":   30,   # 四川公共资源交易 (ES 全文搜索, totalcount=350万, 正文直接带, 反爬极弱)
         "shandong":  200,  # 山东公共资源交易 (首页 SSR 拿列表, 详情页 Playwright JS click, 反爬中等偏强)
+        "china_tower": 50, # 中国铁塔 (首页 SSR 5 分类 × 5 条详情 = 25 条/轮, requests 直连无反爬)
         "industry_news": 20,
     }
 
