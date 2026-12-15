@@ -234,8 +234,8 @@ class CcbSpider(BaseSpider):
                     buyer = m.group(1).strip()[:50]
                     break
 
-        # 正文 (去掉导航/页脚)
-        content = clean_content(str(soup))
+        # 正文 (去掉导航/页脚) —— clean_content 需 BeautifulSoup 对象, 不能传 str
+        content = clean_content(soup)
 
         return {
             "title": title,
