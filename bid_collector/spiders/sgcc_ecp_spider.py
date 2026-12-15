@@ -123,18 +123,21 @@ class SgccEcpSpider(BaseSpider):
         return results
 
     def fetch_detail(self, url):
-        """先 requests SSR, 失败回退 Playwright."""
-        try:
-            r = self.session.get(url, headers=HEADERS, timeout=12, allow_redirects=True)
-            if r.status_code == 200 and len(r.text) > 3000:
-                return ("requests", r.text)
-        except Exception:
-            pass
+        """Hash 路由 SPA 直接 Playwright, 普通 URL 先试 requests SSR."""
+        # 国网 URL 全是 hash 路由 (/#/list/list-com/...), requests 拿 SPA 空壳没用
+        is_hash_route = "#" in url and not url.endswith("#")
+        if not is_hash_route:
+            try:
+                r = self.session.get(url, headers=HEADERS, timeout=12, allow_redirects=True)
+                if r.status_code == 200 and len(r.text) > 3000:
+                    return ("requests", r.text)
+            except Exception:
+                pass
         try:
             self._ensure_browser()
             page_obj = self._ctx.new_page()
             page_obj.goto(url, wait_until="domcontentloaded", timeout=15000)
-            page_obj.wait_for_timeout(2000)
+            page_obj.wait_for_timeout(3000)  # SPA 渲染等一下
             html = page_obj.content()
             page_obj.close()
             return ("pw", html)
