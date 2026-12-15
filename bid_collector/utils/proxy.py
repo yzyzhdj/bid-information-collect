@@ -89,6 +89,10 @@ class ProxyRotator:
         self._refill_lock = threading.Lock()
         # 上次触发异步刷新的时间戳 (防止频繁触发 API)
         self._last_refill_trigger = 0.0
+        # 当天额度耗尽标记: 'YYYY-MM-DD' 字符串; None 表示正常
+        # 触发条件: API 返回 code=10007 或 info 含 "当天使用量超出"/"今日已用尽" 等
+        # 隔天自动清空 (is_daily_quota_exhausted() 检测日期 != 今天就置 None)
+        self._daily_quota_exhausted_on: Optional[str] = None
         # 启动后台刷新线程 (无论是否启用都启动, 启用后再实际刷新)
         self._start_refresh_thread()
 
@@ -122,6 +126,27 @@ class ProxyRotator:
     def is_enabled(self):
         return self._enabled
 
+    def is_daily_quota_exhausted(self) -> bool:
+        """检测当天代理额度是否已耗尽.
+
+        跨天自动清空标记: 如果上次耗尽日期 != 今天 → 置 None 并返回 False.
+        这样隔天定时任务自动恢复, 无需人工干预.
+        """
+        if not self._daily_quota_exhausted_on:
+            return False
+        from datetime import datetime
+        today = datetime.now().strftime("%Y-%m-%d")
+        if self._daily_quota_exhausted_on != today:
+            # 跨天了, 自动清空 (API 每日重置额度)
+            logger.info(f"[Proxy] 新的一天 ({today}), 自动清掉昨天 ({self._daily_quota_exhausted_on}) 的额度耗尽标记")
+            self._daily_quota_exhausted_on = None
+            return False
+        return True
+
+    def get_quota_exhausted_date(self) -> Optional[str]:
+        """返回当天额度耗尽的日期字符串 (状态展示用)"""
+        return self._daily_quota_exhausted_on
+
     # ---------------- 刷新 IP 池 ----------------
     def refresh(self, force: bool = False) -> Dict:
         """从 API 拉取新IP加入池.
@@ -145,9 +170,20 @@ class ProxyRotator:
             resp.raise_for_status()
             data = resp.json()
             self._last_refresh = time.time()
-            if data.get("code") != 1:
-                self._last_refresh_error = f"API code={data.get('code')}, info={data.get('info')}"
+            api_code = data.get("code")
+            api_info = data.get("info", "") or ""
+            if api_code != 1:
+                self._last_refresh_error = f"API code={api_code}, info={api_info}"
                 logger.error(f"[Proxy] 刷新失败: {self._last_refresh_error}")
+                # 检测当天额度耗尽 (code=10007 或 info 含 "当天"/"今日"/"配额"/"用量超出")
+                DAILY_QUOTA_KEYWORDS = ("当天", "今日", "配额", "用量超出", "已用尽", "已用完",
+                                        "daily", "quota", "exceed")
+                if api_code == 10007 or any(k in api_info.lower() for k in DAILY_QUOTA_KEYWORDS):
+                    from datetime import datetime
+                    today = datetime.now().strftime("%Y-%m-%d")
+                    if self._daily_quota_exhausted_on != today:
+                        self._daily_quota_exhausted_on = today
+                        logger.warning(f"[Proxy] 当天代理额度已耗尽 ({self._daily_quota_exhausted_on}), 定时采集今天将自动跳过, 明天自动恢复")
                 return {"ok": False, "error": self._last_refresh_error}
             items = data.get("data") or []
             added = 0
@@ -175,6 +211,10 @@ class ProxyRotator:
                     added += 1
             self._last_refresh_count = added
             self._last_refresh_error = None
+            # 刷新成功 → 清掉当天额度耗尽状态 (可能用户中途补了额度)
+            if self._daily_quota_exhausted_on:
+                logger.info(f"[Proxy] 刷新成功, 清掉当天额度耗尽标记 (原标记: {self._daily_quota_exhausted_on})")
+                self._daily_quota_exhausted_on = None
             logger.info(f"[Proxy] 刷新成功, 拉取 {len(items)} 个, 新增 {added} 个, 池大小: {len(self._pool)}")
             return {"ok": True, "count": added, "pool_size": len(self._pool)}
         except Exception as e:

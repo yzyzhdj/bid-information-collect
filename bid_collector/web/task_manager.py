@@ -470,15 +470,25 @@ class SpiderTaskManager:
         interval = self._scheduler_interval_minutes
         logger.info(f"定时采集启动，间隔 {interval} 分钟")
         from datetime import timedelta
+        from bid_collector.utils.proxy import proxy_rotator
         default_start = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d")
         selected = list(self._scheduler_selected) if self._scheduler_selected else None
         if selected:
             logger.info(f"定时采集仅运行选中的 {len(selected)} 个采集器: {selected}")
-        logger.info(f"定时采集首次触发: start_date={default_start}, spiders={selected}")
-        self.start_all(max_pages=None, start_date=default_start, spiders=selected)
+
+        # 首次启动: 如果当天代理额度已耗尽, 不启动采集 (等 next_run 推迟到明天)
+        if proxy_rotator.is_daily_quota_exhausted():
+            exhausted_date = proxy_rotator.get_quota_exhausted_date()
+            tomorrow = (datetime.now() + timedelta(days=1)).replace(hour=0, minute=5, second=0, microsecond=0)
+            logger.warning(f"定时采集跳过启动: 当天代理额度已耗尽 ({exhausted_date}), 下一次检查推迟到 {tomorrow.strftime('%Y-%m-%d %H:%M')}")
+        else:
+            logger.info(f"定时采集首次触发: start_date={default_start}, spiders={selected}")
+            self.start_all(max_pages=None, start_date=default_start, spiders=selected)
 
         poll_sec = 15 if interval <= 10 else 60
         cycle_count = 0
+        # 当代理额度耗尽时, 把 next_run 推迟到明天 00:05, 防止同一分钟反复触发
+        _skip_until = None
         while self._scheduler_running:
             time.sleep(poll_sec)
             cycle_count += 1
@@ -492,6 +502,13 @@ class SpiderTaskManager:
                 error_count = sum(1 for t in self._tasks.values() if t["status"] == "error")
                 logger.debug(f"定时采集轮询[{cycle_count}]: 运行中={running_count}, 已完成={completed_count}, 错误={error_count}, scheduler_running={self._scheduler_running}")
 
+            # 如果设定了跳过截止时间且时间未到, 不触发采集
+            if _skip_until and datetime.now() < _skip_until:
+                continue
+            elif _skip_until and datetime.now() >= _skip_until:
+                logger.info(f"定时采集: 跳过期结束 ({_skip_until.strftime('%Y-%m-%d %H:%M')}), 恢复正常调度")
+                _skip_until = None
+
             next_run = self._get_next_run_time()
             if isinstance(next_run, str):
                 try:
@@ -501,6 +518,13 @@ class SpiderTaskManager:
             else:
                 next_run_dt = next_run
             if next_run_dt and datetime.now() >= next_run_dt:
+                # 触发前再查一次代理额度
+                if proxy_rotator.is_daily_quota_exhausted():
+                    exhausted_date = proxy_rotator.get_quota_exhausted_date()
+                    _skip_until = (datetime.now() + timedelta(days=1)).replace(hour=0, minute=5, second=0, microsecond=0)
+                    logger.warning(f"定时采集跳过本轮: 当天代理额度已耗尽 ({exhausted_date}), 下一次检查推迟到 {_skip_until.strftime('%Y-%m-%d %H:%M')}")
+                    continue
+
                 logger.info(f"定时任务触发采集 (距离上次 {interval} 分钟)")
                 cur_start = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d")
                 cur_selected = list(self._scheduler_selected) if self._scheduler_selected else None
