@@ -1,4 +1,4 @@
-﻿import pymysql
+import pymysql
 import threading
 from loguru import logger
 from bid_collector.config import (
