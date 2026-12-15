@@ -105,17 +105,26 @@ class BocSpider(BaseSpider):
     # ---------- 拦截 SPA API → 解析列表 ----------
     def _collect_list_via_pw(self) -> List[Dict]:
         """Playwright 打开首页 + 点更多 → 拦截列表 API → 返回公告列表"""
+        page = self._ctx.new_page()
+
+        # page 级别拦截 (比 context 更可靠)
         list_bodies = []
+        all_resp_urls = []
         def on_resp(resp):
             u = resp.url
+            all_resp_urls.append(u)
             if BOC_API_NOTICE in u or BOC_API_BY_TYPE in u:
-                try: list_bodies.append(resp.text())
-                except: pass
-        self._ctx.on('response', on_resp)
+                try:
+                    body = resp.text()
+                    if len(body) > 200:
+                        list_bodies.append(body)
+                except Exception:
+                    pass
+        page.on('response', on_resp)
 
-        page = self._ctx.new_page()
-        page.goto(BOC_BASE, wait_until='networkidle', timeout=25000)
-        page.wait_for_timeout(2000)
+        page.goto(BOC_BASE, wait_until='networkidle', timeout=30000)
+        page.wait_for_timeout(3000)
+        logger.info(f"[{self.name}] 首页加载完, 已拦截 {len(list_bodies)} 个列表 API")
 
         # 点"更多"进列表页 (purchase1)
         more_clicked = page.evaluate("""() => {
@@ -128,11 +137,20 @@ class BocSpider(BaseSpider):
             return false;
         }""")
         if more_clicked:
-            page.wait_for_timeout(3000)
+            logger.info(f"[{self.name}] 点了'更多', 等待列表页 API...")
+            page.wait_for_timeout(4000)
 
-        # 再点一次"更多"? 不, 列表页已经有完整数据了
-        # 等 API 再多返回一些
+        # 再等一会儿确保所有 API 都返回
         page.wait_for_timeout(2000)
+        logger.info(f"[{self.name}] 最终拦截列表 API: {len(list_bodies)} 个, 总响应: {len(all_resp_urls)}")
+        if list_bodies:
+            try:
+                preview = json.loads(list_bodies[0])
+                data = preview.get("data", {})
+                cnt = len(data) if isinstance(data, list) else (len(data.get("list", data.get("records", []))) if isinstance(data, dict) else 0)
+                logger.info(f"[{self.name}] 第 1 个 API 返回 {cnt} 条")
+            except Exception:
+                pass
 
         all_items = []
         seen_pks = set()
