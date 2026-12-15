@@ -158,6 +158,16 @@ class SpiderTaskManager:
                 "label": "中国邮政电子采购",
                 "description": "采集中国邮政电子采购与供应平台 cg.11185.cn, 首页 SSR + 列表页翻页, 4 分类, requests 直连无反爬",
             },
+            {
+                "name": "shudao",
+                "label": "蜀道集团招标",
+                "description": "采集蜀道集团集中招标采购平台 ztb.shudaolink.com, 列表页 SSR 10 条, requests 直连无反爬",
+            },
+            {
+                "name": "tobacco",
+                "label": "中国烟草电子采购",
+                "description": "采集中国烟草电子采购平台 cgjy.tobacco.com.cn, 3 分类翻页, 详情 h2 即标题, requests 直连无反爬",
+            },
         ]
         for cfg in spider_configs:
             self._tasks[cfg["name"]] = {
@@ -592,6 +602,8 @@ class SpiderTaskManager:
         "shandong":  200,  # 山东公共资源交易 (首页 SSR 拿列表, 详情页 Playwright JS click, 反爬中等偏强)
         "china_tower": 50, # 中国铁塔 (首页 SSR 5 分类 × 5 条详情 = 25 条/轮, requests 直连无反爬)
         "china_post": 30,  # 中国邮政 (首页 SSR + 列表页翻页 4 分类, requests 直连无反爬)
+        "shudao":     20,  # 蜀道集团 (列表页 SSR 10 条, requests 直连无反爬)
+        "tobacco":    30,  # 中国烟草 (3 分类翻页, 详情 h2 即标题, requests 直连无反爬)
         "industry_news": 20,
     }
 
