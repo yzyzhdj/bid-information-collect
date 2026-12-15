@@ -49,6 +49,11 @@ class CcbSpider(BaseSpider):
         self._browser = None
         self._ctx = None
 
+    # ---------- BaseSpider 抽象方法占位 (自定义 run() 不走这些) ----------
+    def parse_list(self, html): return []
+    def parse_detail(self, html, url): return {}
+    def fetch_detail(self, url): return None
+
     # ---------- Playwright 上下文 ----------
     def _ensure_browser(self):
         """确保 Playwright 浏览器已启动"""
