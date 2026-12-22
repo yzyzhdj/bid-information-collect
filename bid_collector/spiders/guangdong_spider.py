@@ -490,6 +490,36 @@ class GuangdongSpider(BaseSpider):
             logger.error(f"[{self.name}] 切换 thirdType={third_type} 失败: {e}")
             return None
 
+    def _switch_notice_type(self, name="招标计划"):
+        """点击「公告类型」筛选项 (实测: 招标计划 → API thirdType=14).
+
+        Returns:
+            dict: notice/search 响应 JSON (page 1 数据), 失败返回 None
+        """
+        try:
+            self._page.evaluate(
+                "document.querySelectorAll"
+                + "('.mask, .el-loading-mask, .v-overlay, .gd-page-loading, .gd-page-loading-mask')"
+                + ".forEach(e => e.remove())"
+            )
+            loc = self._page.locator(f"text={name}")
+            if loc.count() == 0:
+                logger.warning(f"[{self.name}] 未找到公告类型筛选项: {name}")
+                return None
+            data = self._wait_for_response(
+                "notice/search",
+                lambda: loc.first.click(),
+                timeout=30000,
+            )
+            logger.info(
+                f"[{self.name}] 切换公告类型='{name}', "
+                f"total={data.get('data', {}).get('total')}"
+            )
+            return data
+        except Exception as e:
+            logger.error(f"[{self.name}] 切换公告类型={name} 失败: {e}")
+            return None
+
     def fetch_detail(self, url):
         """返回详情 JSON 字符串
 
@@ -1551,6 +1581,48 @@ class GuangdongSpider(BaseSpider):
                     items = self._filter_by_date(items, cutoff_date)
                 all_items.extend(items)
                 logger.info(f"[{self.name}] thirdType='{third_type}' page {page_num}: {len(items)} 条, 累计 {len(all_items)} 条")
+
+        # 招标计划专项: 公告类型=招标计划 (实测 API thirdType=14 → bid_type=招标预告)
+        plan_pages = min(max_pages, 4)
+        logger.info(f"[{self.name}] 招标计划专项: 重启浏览器, 采集 {plan_pages} 页")
+        try:
+            self._close_browser()
+            self._ensure_browser()
+            self._current_third_type = ''
+            self._wait_for_response(
+                "notice/search",
+                lambda: self._page.goto(
+                    f"{self.BASE_URL}/#/jygg",
+                    wait_until="domcontentloaded",
+                    timeout=60000,
+                ),
+                timeout=60000,
+            )
+            time.sleep(2)
+            plan_data = self._switch_notice_type("招标计划")
+            if not plan_data:
+                logger.warning(f"[{self.name}] 招标计划筛选切换失败, 跳过专项采集")
+            else:
+                items = self.parse_list(json.dumps(plan_data, ensure_ascii=False))
+                if cutoff_date:
+                    items = self._filter_by_date(items, cutoff_date)
+                all_items.extend(items)
+                logger.info(f"[{self.name}] 招标计划 page 1: {len(items)} 条")
+                for page_num in range(2, plan_pages + 1):
+                    if self._should_stop():
+                        break
+                    time.sleep(2)
+                    d2 = self._jump_to_page(page_num)
+                    if not d2:
+                        logger.warning(f"[{self.name}] 招标计划 page {page_num} 失败")
+                        continue
+                    its = self.parse_list(json.dumps(d2, ensure_ascii=False))
+                    if cutoff_date:
+                        its = self._filter_by_date(its, cutoff_date)
+                    all_items.extend(its)
+                    logger.info(f"[{self.name}] 招标计划 page {page_num}: {len(its)} 条")
+        except Exception as e:
+            logger.error(f"[{self.name}] 招标计划专项采集失败: {e}")
 
         if not all_items:
             logger.warning(f"[{self.name}] 无列表数据")
