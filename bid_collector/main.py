@@ -143,6 +143,43 @@ def run_scheduled():
         logger.info("定时任务已停止")
 
 
+def backfill_ccgp_attachments(attachment_id=None, limit=100):
+    """回填已采集的政采网附件，仅更新真实下载成功的记录。"""
+    sql = """
+        SELECT id, bid_id, file_name, original_url
+        FROM bid_attachment
+        WHERE original_url LIKE 'http://download.ccgp.gov.cn/%'
+          AND (local_path IS NULL OR local_path = '')
+    """
+    params = []
+    if attachment_id:
+        sql += " AND id = %s"
+        params.append(attachment_id)
+    sql += " ORDER BY id DESC LIMIT %s"
+    params.append(max(1, min(limit, 1000)))
+    rows = db_manager.query_all(sql, tuple(params))
+
+    spider = CcgpSpider()
+    updated = 0
+    for row in rows:
+        local_path, file_size = spider.download_attachment(
+            row["original_url"], row["bid_id"], row["file_name"]
+        )
+        if not local_path:
+            logger.warning(f"附件回填失败: id={row['id']}, {row['file_name']}")
+            continue
+        try:
+            db_manager.execute(
+                "UPDATE bid_attachment SET local_path = %s, file_size = %s WHERE id = %s",
+                (local_path, file_size, row["id"]),
+            )
+            updated += 1
+            logger.info(f"附件回填成功: id={row['id']}, local_path={local_path}")
+        except Exception as e:
+            logger.error(f"附件回填入库失败: id={row['id']}, {e}")
+    return updated
+
+
 def main():
     parser = argparse.ArgumentParser(description="招标信息采集系统")
     parser.add_argument(
@@ -179,6 +216,9 @@ def main():
         action="store_true",
         help="仅初始化数据库",
     )
+    parser.add_argument("--download-attachments", action="store_true", help="回填已采集的政采网附件到本地存储")
+    parser.add_argument("--attachment-id", type=int, default=None, help="仅回填指定附件ID")
+    parser.add_argument("--attachment-limit", type=int, default=100, help="单次最多回填附件数，默认100")
     args = parser.parse_args()
 
     setup_logging()
@@ -195,6 +235,11 @@ def main():
     if not verify_database_connection():
         logger.error("数据库连接失败, 程序退出")
         sys.exit(1)
+
+    if args.download_attachments:
+        updated = backfill_ccgp_attachments(args.attachment_id, args.attachment_limit)
+        logger.info(f"政采网附件回填完成，成功更新 {updated} 条")
+        return
 
     if args.schedule:
         run_scheduled()

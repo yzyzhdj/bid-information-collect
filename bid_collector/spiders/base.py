@@ -6,7 +6,7 @@ from datetime import datetime
 import requests
 from abc import ABC, abstractmethod
 from loguru import logger
-from bid_collector.config import HEADERS, REQUEST_DELAY, REQUEST_TIMEOUT, MAX_RETRIES, ATTACHMENT_DIR, ATTACHMENT_EXTENSIONS, PROXY_SPIDERS
+from bid_collector.config import HEADERS, REQUEST_DELAY, REQUEST_TIMEOUT, MAX_RETRIES, ATTACHMENT_DIR, ATTACHMENT_EXTENSIONS, ATTACHMENT_DOWNLOAD_ENABLED, ATTACHMENT_DOWNLOAD_DOMAINS, ATTACHMENT_DOWNLOAD_MAX_BYTES, PROXY_SPIDERS
 from bid_collector.db.mysql_helper import db_manager
 
 
@@ -631,7 +631,7 @@ class BaseSpider(ABC):
     def parse_detail(self, html, url):
         pass
 
-    def request(self, url, method="GET", params=None, data=None, json=None, encoding=None, verify=True, force_new_proxy=False):
+    def request(self, url, method="GET", params=None, data=None, json=None, encoding=None, verify=True, force_new_proxy=False, raw_response=False):
         """统一请求方法, 失败时自动换IP重试 (若启用代理)"""
         from urllib.parse import urlparse
         from bid_collector.config import REFERERS
@@ -670,10 +670,11 @@ class BaseSpider(ABC):
                 else:
                     resp = sess.post(url, **kwargs)
 
-                if encoding:
-                    resp.encoding = encoding
-                else:
-                    resp.encoding = resp.apparent_encoding
+                if not raw_response:
+                    if encoding:
+                        resp.encoding = encoding
+                    else:
+                        resp.encoding = resp.apparent_encoding
 
                 # 遇到限流/被封的状态码: 标记代理失败并换新IP重试
                 if resp.status_code in (400, 403, 429, 502, 503):
@@ -685,7 +686,7 @@ class BaseSpider(ABC):
 
                 resp.raise_for_status()
                 self._mark_proxy_success()
-                return resp.text
+                return resp if raw_response else resp.text
             except requests.RequestException as e:
                 last_err = e
                 logger.warning(
@@ -1128,9 +1129,50 @@ class BaseSpider(ABC):
             logger.debug(f"[{self.name}] _resolve_parent_id 失败: {e}")
             return None
 
+    def download_attachment(self, original_url, bid_id, file_name):
+        """预下载指定域名的附件，返回 (相对路径, 文件大小)；失败时保留原链接由前端兜底。"""
+        from urllib.parse import urlparse
+        import uuid
+
+        host = (urlparse(original_url).hostname or "").lower()
+        if not ATTACHMENT_DOWNLOAD_ENABLED or host not in ATTACHMENT_DOWNLOAD_DOMAINS:
+            return None, None
+
+        resp = self.request(original_url, raw_response=True)
+        if resp is None:
+            return None, None
+        content = resp.content or b""
+        if not content:
+            logger.warning(f"[{self.name}] 附件内容为空: {original_url}")
+            return None, None
+        if len(content) > ATTACHMENT_DOWNLOAD_MAX_BYTES:
+            logger.warning(f"[{self.name}] 附件超过大小限制，未保存: {file_name}, {len(content)}B")
+            return None, None
+        # 防止原站返回 HTML 错误页却被保存成 PDF/ZIP
+        prefix = content[:1024].lstrip().lower()
+        if prefix.startswith(b"<") and (b"<html" in prefix or b"<body" in prefix):
+            logger.warning(f"[{self.name}] 附件响应为 HTML 错误页，未保存: {original_url}")
+            return None, None
+
+        ext = os.path.splitext(file_name)[1].lower()
+        if ext not in ATTACHMENT_EXTENSIONS:
+            ext = ".bin"
+        relative_path = f"ccgp/{bid_id}/{uuid.uuid4().hex}{ext}"
+        absolute_path = os.path.join(ATTACHMENT_DIR, *relative_path.split("/"))
+        os.makedirs(os.path.dirname(absolute_path), exist_ok=True)
+        temp_path = absolute_path + ".download"
+        try:
+            with open(temp_path, "wb") as f:
+                f.write(content)
+            os.replace(temp_path, absolute_path)
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+        logger.info(f"[{self.name}] 附件预下载成功: {file_name}, {len(content)}B, {relative_path}")
+        return relative_path, len(content)
+
     def _save_attachments(self, bid_id, attachments):
-        """仅保存附件链接, 不下载文件到本地.
-        local_path 留空, 前端通过 att.local_path 是否为 null 来切换"本地下载/外链"显示"""
+        """保存附件记录；政采网等指定域名先预下载，成功后写入 local_path。"""
         if not attachments:
             return
         saved_count = 0
@@ -1146,13 +1188,15 @@ class BaseSpider(ABC):
             if ext and ext not in ATTACHMENT_EXTENSIONS:
                 continue
             file_type = ext.lstrip(".") if ext else None
+            local_path = None
+            local_path, file_size = self.download_attachment(original_url, bid_id, file_name)
 
             att_data = {
                 "bid_id": bid_id,
                 "file_name": file_name,
                 "original_url": original_url,
-                "local_path": None,        # 不下载
-                "file_size": None,         # 不下载
+                "local_path": local_path,
+                "file_size": file_size,
                 "file_type": file_type,
             }
             for field in BID_ATTACHMENT_FIELDS:
@@ -1165,6 +1209,11 @@ class BaseSpider(ABC):
                 db_manager.execute(sql, att_data)
                 saved_count += 1
             except Exception as e:
+                if local_path:
+                    try:
+                        os.remove(os.path.join(ATTACHMENT_DIR, *local_path.split("/")))
+                    except OSError:
+                        pass
                 logger.error(f"[{self.name}] 保存附件记录失败: {file_name}, 错误: {e}")
         if saved_count:
             logger.debug(f"[{self.name}] 保存 {saved_count} 个附件链接")
