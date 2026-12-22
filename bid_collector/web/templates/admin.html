@@ -314,6 +314,18 @@
                         <input type="date" id="globalStartDate" style="padding:6px 8px;border:1px solid #d1d5db;border-radius:6px;margin-left:6px;color:#374151;">
                         <button class="btn btn-outline" onclick="clearStartDate()" style="margin-left:4px;padding:4px 8px;font-size:12px;" title="清空日期 (采集所有数据)">不限</button>
                     </label>
+                    <label style="display:flex;align-items:center;font-size:13px;color:#6b7280;">
+                        每批并发数:
+                        <select id="globalBatchSize" onchange="saveBatchSize()" style="height:32px;padding:4px 8px;border:1px solid #d1d5db;border-radius:6px;margin-left:6px;font-size:14px;color:#111;">
+                            <option value="1">1 个(最稳)</option>
+                            <option value="2">2 个</option>
+                            <option value="3">3 个</option>
+                            <option value="4" selected>4 个(默认)</option>
+                            <option value="6">6 个</option>
+                            <option value="8">8 个</option>
+                            <option value="-1">不限制(全部同时)</option>
+                        </select>
+                    </label>
                 </div>
             </div>
         </div>
@@ -988,12 +1000,23 @@ function clearStartDate() {
     if (el) el.value = '';
 }
 
+function saveBatchSize() {
+    const el = document.getElementById('globalBatchSize');
+    if (el) { try { localStorage.setItem('globalBatchSize', el.value); } catch (e) {} }
+}
+
 async function startAllCollectors() {
     const pages = parseInt(document.getElementById('globalMaxPages')?.value || 5);
     const startDate = document.getElementById('globalStartDate')?.value || '';
-    const res = await apiPost('/admin/collector/start-all', { max_pages: pages, start_date: startDate || null });
+    const batchSize = parseInt(document.getElementById('globalBatchSize')?.value || 4);
+    const res = await apiPost('/admin/collector/start-all', {
+        max_pages: pages,
+        start_date: startDate || null,
+        batch_size: batchSize,
+    });
     if (res.code === 0) {
-        toast('已启动全部采集器', 'success');
+        const msg = res.data?.results?.[0]?.message || '已启动全部采集器';
+        toast(msg, 'success');
         loadCollector();
     } else {
         toast(res.message, 'error');
@@ -1608,6 +1631,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('loginPassword').addEventListener('keydown', e => {
         if (e.key === 'Enter') doLogin();
     });
+    // 恢复上次选择的批次并发数
+    try {
+        const savedBatch = localStorage.getItem('globalBatchSize');
+        const batchEl = document.getElementById('globalBatchSize');
+        if (savedBatch && batchEl) batchEl.value = savedBatch;
+    } catch (e) {}
     const loggedIn = await checkLogin();
     if (loggedIn) {
         loadDashboard();

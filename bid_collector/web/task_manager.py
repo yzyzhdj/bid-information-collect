@@ -364,6 +364,14 @@ class SpiderTaskManager:
                 batch_size = int(os.getenv("COLLECT_BATCH_SIZE", "4"))
             except (TypeError, ValueError):
                 batch_size = 4
+        else:
+            try:
+                batch_size = int(batch_size)
+            except (TypeError, ValueError):
+                batch_size = 4
+        # <=0 表示不限制 (一次性全部启动, 兼容后台"不限制"选项)
+        if batch_size <= 0:
+            batch_size = len(targets)
         batch_size = max(1, batch_size)
         try:
             interval = int(os.getenv("COLLECT_BATCH_INTERVAL", "30"))
