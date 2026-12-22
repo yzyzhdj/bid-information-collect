@@ -198,6 +198,11 @@ class SpiderTaskManager:
                 "label": "中国银行集中采购平台",
                 "description": "采集中国银行集中采购平台 ctpch.fmscop.bankofchina.com, Playwright 拦截 SPA API (银行级 respBody.data 包装) + goto hash 详情",
             },
+            {
+                "name": "sgcc_ecp",
+                "label": "国家电网电子商务平台",
+                "description": "采集国家电网电子商务平台 ecp.sgcc.com.cn, Playwright 扫首页 7 个公告 tab (含年度采购计划预安排→招标预告), hash 路由详情",
+            },
         ]
         for cfg in spider_configs:
             self._tasks[cfg["name"]] = {
@@ -642,6 +647,8 @@ class SpiderTaskManager:
         "cmb":        30,  # 招商银行 (Vue SPA, a 标签直接提取, Playwright goto 详情)
         "bocom":      30,  # 交通银行 (Playwright 拦截列表 API + requests POST 详情)
         "boc":        30,  # 中国银行 (Playwright 拦截 respBody.data + goto hash 详情)
+        # 国网 (Playwright 扫描首页 7 个公告 tab, 含年度采购计划预安排)
+        "sgcc_ecp":   40,
     }
 
     def _run_spider(self, name, max_pages, start_date=None):

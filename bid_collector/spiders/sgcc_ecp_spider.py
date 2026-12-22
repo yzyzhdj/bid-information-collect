@@ -55,7 +55,7 @@ class SgccEcpSpider(BaseSpider):
         self._ctx = None
 
     _TABS = ["招标公告及投标邀请书", "采购公告", "竞价公告", "资格预审公告",
-             "推荐中标候选人公示", "中标（成交）结果公告"]
+             "推荐中标候选人公示", "中标（成交）结果公告", "年度采购计划预安排"]
 
     def fetch_list(self, page=1, **kwargs):
         """Playwright 渲染首页公告区, 多 tab 逐个扫."""
@@ -100,7 +100,7 @@ class SgccEcpSpider(BaseSpider):
                     }""", tab)
                     page_obj.wait_for_timeout(1500)
                     for l in _scan_links():
-                        self._collect_link(l, seen, results)
+                        self._collect_link(l, seen, results, tab_name=tab)
                 except Exception:
                     continue
 
@@ -112,7 +112,7 @@ class SgccEcpSpider(BaseSpider):
         logger.info("[%s] Playwright list got %d links" % (self.name, len(results)))
         return results
 
-    def _collect_link(self, l, seen, results):
+    def _collect_link(self, l, seen, results, tab_name=""):
         """校验 + 收集单条链接 (去重 + list hash 过滤 + 分类)."""
         url = l["h"]
         if not url or "javascript:" in url or url.startswith("mailto:"):
@@ -136,7 +136,8 @@ class SgccEcpSpider(BaseSpider):
             return
 
         title = l["t"]
-        bid_type = "招标公告"
+        # 「年度采购计划预安排」tab 下的公告统一归入招标预告(招标计划)
+        bid_type = "招标预告" if tab_name == "年度采购计划预安排" else "招标公告"
         if "变更" in title or "更正" in title:
             bid_type = "变更公告"
         elif "中标" in title or "成交" in title or "候选人" in title or "结果" in title:
@@ -264,7 +265,7 @@ class SgccEcpSpider(BaseSpider):
                     "content": detail.get("content", ""),
                     "publish_date": detail.get("publish_date"),
                     "category": detail.get("category"),
-                    "notice_nature": item.get("bid_type", "招标公告"),
+                    "bid_type": item.get("bid_type", "招标公告"),
                     "buyer": detail.get("buyer"),
                 }
                 if self.save_bid(bid_data):
