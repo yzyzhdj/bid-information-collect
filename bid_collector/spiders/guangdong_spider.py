@@ -1697,7 +1697,11 @@ class GuangdongSpider(BaseSpider):
                         merged["bidding_method"] = "公开招标"
 
                 # 内容过滤
-                skip_result = self._should_skip_item(merged, detail.get("content", ""))
+                # 招标计划类公告详情页本身无正文 (只有 标题 + 招标人), 豁免正文长度校验
+                if merged.get("bid_type") == "招标预告":
+                    skip_result = self._should_skip_item(merged)
+                else:
+                    skip_result = self._should_skip_item(merged, detail.get("content", ""))
                 if isinstance(skip_result, tuple):
                     skip, reason = skip_result
                 else:
