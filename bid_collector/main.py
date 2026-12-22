@@ -19,6 +19,7 @@ from bid_collector.spiders.jilin_spider import JilinSpider
 from bid_collector.spiders.plap_spider import PlapSpider
 from bid_collector.spiders.hubei_spider import HubeiSpider
 from bid_collector.spiders.sichuan_spider import SichuanSpider
+from bid_collector.spiders.shaanxi_spider import ShaanxiSpider
 from bid_collector.spiders.shandong_spider import ShandongSpider
 from bid_collector.spiders.china_tower_spider import ChinaTowerSpider
 from bid_collector.spiders.china_post_spider import ChinaPostSpider
@@ -69,6 +70,7 @@ SPIDERS = {
     "plap": PlapSpider,
     "hubei": HubeiSpider,
     "sichuan": SichuanSpider,
+    "shaanxi": ShaanxiSpider,
     "shandong": ShandongSpider,
     "china_tower": ChinaTowerSpider,
     "china_post": ChinaPostSpider,

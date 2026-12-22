@@ -146,6 +146,11 @@ class SpiderTaskManager:
                 "description": "采集四川省公共资源交易信息网 ES 全文搜索 API, totalcount=350万, 6 大分类, 正文直接嵌入",
             },
             {
+                "name": "shaanxi",
+                "label": "陕西公共资源交易",
+                "description": "采集陕西省公共资源交易中心 ES 全文检索接口, 覆盖工程/政采/国企采购等 23 个栏目, 含招标计划专项, 详情页 SSR 直连",
+            },
+            {
                 "name": "shandong",
                 "label": "山东公共资源交易",
                 "description": "采集山东省公共资源交易电子服务平台, 首页 SSR 裸发拿列表, 详情页需 Playwright JS click 触发 (TLS 层 IP 级拦截)",
@@ -747,6 +752,7 @@ class SpiderTaskManager:
         "plap":      30,   # 军队采购网 (弱反爬, total=49087, 公开 REST API)
         "hubei":     20,   # 湖北公共资源交易 (3 个 AJAX API, 字段超丰富, 反爬极弱)
         "sichuan":   30,   # 四川公共资源交易 (ES 全文搜索, totalcount=350万, 正文直接带, 反爬极弱)
+        "shaanxi":   30,   # 陕西公共资源交易 (ES 全文检索接口, 无反爬, 详情页 SSR 直连)
         "shandong":  200,  # 山东公共资源交易 (首页 SSR 拿列表, 详情页 Playwright JS click, 反爬中等偏强)
         "china_tower": 50, # 中国铁塔 (首页 SSR 5 分类 × 5 条详情 = 25 条/轮, requests 直连无反爬)
         "china_post": 30,  # 中国邮政 (首页 SSR + 列表页翻页 4 分类, requests 直连无反爬)
