@@ -45,7 +45,6 @@ REFERERS = {
     "www.ggzy.gov.cn": "https://www.ggzy.gov.cn/",
     "ggzyfw.fujian.gov.cn": "https://ggzyfw.fujian.gov.cn/",
     "www.ccgp.gov.cn": "https://www.ccgp.gov.cn/",
-    "download.ccgp.gov.cn": "http://www.ccgp.gov.cn/",
     "www.lzaee.cn": "https://www.lzaee.cn/",
     "www.jxsggzy.cn": "https://www.jxsggzy.cn/",
     "www.chinapsp.cn": "https://www.chinapsp.cn/",
@@ -75,15 +74,6 @@ ATTACHMENT_EXTENSIONS = {
     ".jpg", ".jpeg", ".png", ".gif", ".bmp",
     ".wps", ".et", ".dps",
 }
-
-# 仅预下载指定域名的附件，避免采集全站附件导致耗时和存储量激增
-ATTACHMENT_DOWNLOAD_ENABLED = os.getenv("ATTACHMENT_DOWNLOAD_ENABLED", "1") == "1"
-ATTACHMENT_DOWNLOAD_DOMAINS = {
-    s.strip().lower() for s in os.getenv(
-        "ATTACHMENT_DOWNLOAD_DOMAINS", "download.ccgp.gov.cn"
-    ).split(",") if s.strip()
-}
-ATTACHMENT_DOWNLOAD_MAX_BYTES = int(os.getenv("ATTACHMENT_DOWNLOAD_MAX_BYTES", str(50 * 1024 * 1024)))
 
 # ========== 代理IP配置 (动态IP池, 避免服务器IP被目标网站拦截) ==========
 # PROXY_TOKEN 必须从环境变量 (生产: .env / systemd EnvironmentFile) 读取, 禁止写死默认值
