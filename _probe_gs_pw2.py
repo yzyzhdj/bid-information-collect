@@ -74,16 +74,21 @@ ok2 = False
 try:
     from bid_collector.utils.proxy import ProxyRotator
     pr = ProxyRotator()
-    info = pr.get_proxy()
+    # 关键: 必须先 enable(), 否则 get_proxy() 直接返回 None
+    print("\n[代理] enable() 并等待初始刷新...")
+    pr.enable()
+    info = None
+    for i in range(15):
+        time.sleep(2)
+        info = pr.get_proxy(wait_timeout=10)
+        if info:
+            break
+        print(f"  等待代理池刷新 ({i + 1}/15), 当前池大小={len(pr._pool)}")
     if info:
-        host = getattr(info, "ip", None) or getattr(info, "host", None)
-        port = getattr(info, "port", None)
-        if host and port:
-            ok2 = try_open("隐形指纹 + 代理池", f"http://{host}:{port}")
-        else:
-            print("\n代理对象缺少 ip/port 字段:", info)
+        print("  取到代理:", info.url)
+        ok2 = try_open("隐形指纹 + 代理池", info.url)
     else:
-        print("\n代理池未取到可用代理, 跳过代理模式")
+        print("  仍未取到代理, 最近错误:", getattr(pr, "_last_refresh_error", None))
 except Exception as e:
     print("\n代理模式失败:", str(e)[:120])
 
