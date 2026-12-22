@@ -428,7 +428,11 @@
                     <option value="-1">不限制(全部同时)</option>
                 </select>
             </div>
-            <p style="font-size:12px;color:#6b7280;">定时任务将按设定间隔自动执行选中的采集器（不勾选则执行全部），每次默认采集3页。采集器按「每批并发数」分批串行执行，一批跑完再启动下一批。短间隔（≤10分钟）轮询精度为15秒，长间隔为60秒。</p>
+            <div class="form-group" style="margin-top:12px;">
+                <label>每次采集页数</label>
+                <input type="number" id="scheduleMaxPages" value="30" min="1" max="200" style="width:100%;height:38px;padding:6px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:14px;color:#111827;background:#fff;">
+            </div>
+            <p style="font-size:12px;color:#6b7280;">定时任务将按设定间隔自动执行选中的采集器（不勾选则执行全部），每个采集器每轮最多采集上面设定的页数。采集器按「每批并发数」分批串行执行，一批跑完再启动下一批。短间隔（≤10分钟）轮询精度为15秒，长间隔为60秒。</p>
             <div class="form-group" style="margin-top:12px;">
                 <label>参与定时采集的采集器</label>
                 <div id="schedulerSpiderList" style="max-height:200px;overflow-y:auto;border:1px solid #e5e7eb;border-radius:8px;padding:8px 12px;background:#fff;">
@@ -1051,6 +1055,8 @@ async function loadSchedulerSpiders() {
         if (res.code !== 0) { container.innerHTML = '<span style="color:#ef4444;font-size:12px;">加载失败</span>'; return; }
         const all = res.data.all_spiders || [];
         const selected = new Set(res.data.selected || []);
+        const pagesEl = document.getElementById('scheduleMaxPages');
+        if (pagesEl) pagesEl.value = res.data.max_pages || 30;
         if (!all.length) { container.innerHTML = '<span style="color:#9ca3af;font-size:12px;">无采集器</span>'; return; }
         container.innerHTML = all.map(s => `
             <label style="display:flex;align-items:center;gap:6px;padding:4px 0;cursor:pointer;font-size:13px;">
@@ -1080,11 +1086,12 @@ async function confirmStartScheduler() {
     await apiPost('/admin/collector/scheduler/selected', { spiders: selected });
     closeModal('schedulerModal');
     const batchSize = parseInt(document.getElementById('scheduleBatchSize')?.value || 4);
+    const pages = parseInt(document.getElementById('scheduleMaxPages')?.value || 30);
     let body;
     if (unit === 'minutes') {
-        body = { interval_minutes: val, batch_size: batchSize };
+        body = { interval_minutes: val, batch_size: batchSize, max_pages: pages };
     } else {
-        body = { interval_hours: val, batch_size: batchSize };
+        body = { interval_hours: val, batch_size: batchSize, max_pages: pages };
     }
     const res = await apiPost('/admin/collector/scheduler/start', body);
     if (res.code === 0) { loadCollector(); toast(res.message, 'success'); } else { alert(res.message); }

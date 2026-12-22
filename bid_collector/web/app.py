@@ -119,8 +119,12 @@ def _auto_start_scheduler():
             return
         scheduler_interval = int(os.getenv("SCHEDULER_INTERVAL_MINUTES", "50"))
         scheduler_spiders = os.getenv("SCHEDULER_SPIDERS", "")
+        scheduler_max_pages = os.getenv("SCHEDULER_MAX_PAGES", "").strip()
         spider_list = [s.strip() for s in scheduler_spiders.split(",") if s.strip()] if scheduler_spiders else None
-        ok, msg = task_manager.start_scheduler(interval_minutes=scheduler_interval)
+        ok, msg = task_manager.start_scheduler(
+            interval_minutes=scheduler_interval,
+            max_pages=int(scheduler_max_pages) if scheduler_max_pages.isdigit() else None,
+        )
         if ok:
             if spider_list:
                 task_manager.set_scheduler_selected(spider_list)

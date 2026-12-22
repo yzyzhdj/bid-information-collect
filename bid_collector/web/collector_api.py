@@ -96,12 +96,15 @@ def start_scheduler():
         interval_minutes = data.get("interval_minutes")
         interval_hours = data.get("interval_hours")
         batch_size = data.get("batch_size")
+        max_pages = data.get("max_pages")
         if interval_minutes is not None:
-            ok, msg = task_manager.start_scheduler(interval_minutes=int(interval_minutes), batch_size=batch_size)
+            ok, msg = task_manager.start_scheduler(interval_minutes=int(interval_minutes), batch_size=batch_size,
+                                                   max_pages=max_pages)
         elif interval_hours is not None:
-            ok, msg = task_manager.start_scheduler(interval_hours=float(interval_hours), batch_size=batch_size)
+            ok, msg = task_manager.start_scheduler(interval_hours=float(interval_hours), batch_size=batch_size,
+                                                   max_pages=max_pages)
         else:
-            ok, msg = task_manager.start_scheduler(batch_size=batch_size)  # 默认 60 分钟
+            ok, msg = task_manager.start_scheduler(batch_size=batch_size, max_pages=max_pages)  # 默认 60 分钟
         if ok:
             return jsonify({"code": 0, "message": msg})
         return jsonify({"code": 400, "message": msg}), 400
@@ -135,6 +138,7 @@ def scheduler_selected():
             return jsonify({"code": 0, "data": {
                 "selected": selected,
                 "all_spiders": all_spiders,
+                "max_pages": task_manager._scheduler_max_pages,
             }})
         else:
             data = request.get_json(silent=True) or {}

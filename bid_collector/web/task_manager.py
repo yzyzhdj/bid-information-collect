@@ -51,6 +51,7 @@ class SpiderTaskManager:
         self._scheduler_interval_minutes = 240  # 默认 4 小时 = 240 分钟
         self._scheduler_selected = set()  # 定时采集选中的采集器 (空集=全部)
         self._scheduler_batch_size = None  # 定时采集每批并发数 (None=用环境变量默认值)
+        self._scheduler_max_pages = None  # 定时采集每次页数 (None=用各采集器推荐值)
         self._task_history = []
         self._tasks_lock = threading.Lock()
         self._scheduler_lock = threading.Lock()
@@ -514,6 +515,7 @@ class SpiderTaskManager:
             "next_run": self._get_next_run_time(),
             "selected_spiders": list(self._scheduler_selected) if self._scheduler_selected else [],
             "batch_size": self._scheduler_batch_size,
+            "max_pages": self._scheduler_max_pages,
             "all_spiders": [{"name": t["name"], "label": t["label"]} for t in self._tasks.values()],
         }
 
@@ -537,7 +539,7 @@ class SpiderTaskManager:
         self._scheduler_selected = selected
         return True, f"已选择 {len(selected)} 个采集器"
 
-    def start_scheduler(self, interval_minutes=60, interval_hours=None, batch_size=None):
+    def start_scheduler(self, interval_minutes=60, interval_hours=None, batch_size=None, max_pages=None):
         """启动定时任务.
 
         Args:
@@ -545,6 +547,7 @@ class SpiderTaskManager:
             interval_hours: 间隔小时数 (兼容旧 API)
             batch_size: 每批并发数, None 时用环境变量 COLLECT_BATCH_SIZE (默认 4);
                         <=0 表示不限制 (全部同时)
+            max_pages: 每次每个采集器最大页数, None 或 <=0 时用各采集器 SPIDER_MAX_PAGES 推荐值
         """
         if self._scheduler_running:
             return False, "定时任务已在运行"
@@ -559,6 +562,14 @@ class SpiderTaskManager:
             except (TypeError, ValueError):
                 self._scheduler_batch_size = None
 
+        # 每次采集页数: <=0 或非法值视为"用各采集器推荐值"
+        if max_pages is not None:
+            try:
+                pages = int(max_pages)
+                self._scheduler_max_pages = pages if pages > 0 else None
+            except (TypeError, ValueError):
+                self._scheduler_max_pages = None
+
         self._scheduler_interval_minutes = interval_minutes
         self._scheduler_running = True
         self._scheduler_thread = threading.Thread(
@@ -568,7 +579,9 @@ class SpiderTaskManager:
         self._scheduler_thread.start()
         bs = self._scheduler_batch_size
         bs_text = "不限制" if (bs is not None and bs <= 0) else (bs if bs else "默认(4)")
-        return True, f"定时任务已启动，每 {interval_minutes} 分钟执行一次，每批并发 {bs_text}"
+        mp = self._scheduler_max_pages
+        mp_text = f"{mp} 页" if mp else "各采集器推荐值"
+        return True, f"定时任务已启动，每 {interval_minutes} 分钟执行一次，每批并发 {bs_text}，每次采集 {mp_text}"
 
     def stop_scheduler(self):
         if not self._scheduler_running:
@@ -636,7 +649,7 @@ class SpiderTaskManager:
             logger.warning(f"定时采集跳过启动: 当天代理额度已耗尽 ({exhausted_date}), 下一次检查推迟到 {tomorrow.strftime('%Y-%m-%d %H:%M')}")
         else:
             logger.info(f"定时采集首次触发: start_date={default_start}, spiders={selected}")
-            self.start_all(max_pages=None, start_date=default_start, spiders=selected,
+            self.start_all(max_pages=self._scheduler_max_pages, start_date=default_start, spiders=selected,
                            batch_size=self._scheduler_batch_size)
 
         poll_sec = 15 if interval <= 10 else 60
@@ -683,7 +696,7 @@ class SpiderTaskManager:
                 cur_start = (datetime.now() - timedelta(days=3)).strftime("%Y-%m-%d")
                 cur_selected = list(self._scheduler_selected) if self._scheduler_selected else None
                 logger.info(f"定时采集参数: start_date={cur_start}, spiders={cur_selected}")
-                results = self.start_all(max_pages=None, start_date=cur_start, spiders=cur_selected,
+                results = self.start_all(max_pages=self._scheduler_max_pages, start_date=cur_start, spiders=cur_selected,
                                          batch_size=self._scheduler_batch_size)
                 logger.info(f"定时采集启动结果: {results}")
 
