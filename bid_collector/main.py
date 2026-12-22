@@ -148,7 +148,7 @@ def backfill_ccgp_attachments(attachment_id=None, limit=100):
     sql = """
         SELECT id, bid_id, file_name, original_url
         FROM bid_attachment
-        WHERE original_url LIKE 'http://download.ccgp.gov.cn/%'
+        WHERE original_url LIKE 'http://download.ccgp.gov.cn/%%'
           AND (local_path IS NULL OR local_path = '')
     """
     params = []
