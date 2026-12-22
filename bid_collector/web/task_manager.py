@@ -329,14 +329,16 @@ class SpiderTaskManager:
             thread.start()
             return True, f"采集器 {task['label']} 已启动"
 
-    def start_all(self, max_pages=None, start_date=None, spiders=None):
-        """启动多个采集器.
+    def start_all(self, max_pages=None, start_date=None, spiders=None, batch_size=None):
+        """启动多个采集器 (分批串行, 避免全量同时启动把服务器压垮).
 
         Args:
             max_pages: 每个采集器最大页数, None 时由各采集器的 SPIDER_MAX_PAGES 决定
                        (ccgp/anhui/jiangxi/ggzy/qhgggy 30, 其他 20, guangdong 5)
             start_date: 起始日期
             spiders: 指定采集器名称列表, None 或空列表表示全部
+            batch_size: 每批并发数, None 时读环境变量 COLLECT_BATCH_SIZE (默认 4)
+                        批与批之间用 COLLECT_BATCH_INTERVAL (默认 30 秒) 间隔
 
         启动前会先调用 cleanup_stuck_tasks() 清理所有卡死/超时的任务,
         避免 "上轮 30 分钟没跑完, 本轮又被 status=running 拒绝" 的问题.
@@ -353,12 +355,76 @@ class SpiderTaskManager:
         targets = list(self._tasks.keys())
         if spiders:
             targets = [n for n in targets if n in set(spiders)]
-        for name in targets:
-            ok, msg = self.start_task(name, max_pages, start_date)
-            results.append({"name": name, "success": ok, "message": msg})
-            if ok:
-                time.sleep(0.5)
-        return results
+        if not targets:
+            return results
+
+        # 分批参数
+        if batch_size is None:
+            try:
+                batch_size = int(os.getenv("COLLECT_BATCH_SIZE", "4"))
+            except (TypeError, ValueError):
+                batch_size = 4
+        batch_size = max(1, batch_size)
+        try:
+            interval = int(os.getenv("COLLECT_BATCH_INTERVAL", "30"))
+        except (TypeError, ValueError):
+            interval = 30
+
+        # 采集器数量不超过一批 → 保持原来的同时启动行为
+        if len(targets) <= batch_size:
+            for name in targets:
+                ok, msg = self.start_task(name, max_pages, start_date)
+                results.append({"name": name, "success": ok, "message": msg})
+                if ok:
+                    time.sleep(0.5)
+            return results
+
+        # 上一轮分批还没跑完 → 拒绝本次, 避免叠加
+        prev = getattr(self, "_batch_thread", None)
+        if prev is not None and prev.is_alive():
+            logger.warning("[Task] 上一轮分批采集仍在进行中, 忽略本次 start_all")
+            return [{"name": "batch", "success": False,
+                     "message": "上一轮分批采集仍在进行中, 请等其结束"}]
+
+        batches = [targets[i:i + batch_size] for i in range(0, len(targets), batch_size)]
+        logger.info(
+            f"[Task] 分批采集: 共 {len(targets)} 个采集器, 分 {len(batches)} 批 "
+            f"(每批≤{batch_size} 个, 批间隔 {interval}s)"
+        )
+
+        def coordinator():
+            for idx, batch in enumerate(batches, 1):
+                logger.info(f"[Task] 第 {idx}/{len(batches)} 批启动 ({len(batch)} 个): {batch}")
+                for name in batch:
+                    ok, msg = self.start_task(name, max_pages, start_date)
+                    logger.info(f"[Task] 第 {idx} 批: {name} -> {msg}")
+                    if ok:
+                        time.sleep(0.5)
+
+                # 等待本批全部结束 (running/stopping 都算未结束)
+                while True:
+                    with self._tasks_lock:
+                        alive = any(
+                            self._tasks[n]["status"] in ("running", "stopping")
+                            for n in batch if n in self._tasks
+                        )
+                    if not alive:
+                        break
+                    time.sleep(5)
+
+                logger.info(f"[Task] 第 {idx}/{len(batches)} 批完成: {batch}")
+                if idx < len(batches) and interval > 0:
+                    time.sleep(interval)
+            logger.info("[Task] 全部分批采集结束")
+
+        t = threading.Thread(target=coordinator, daemon=True, name="batch-collect")
+        self._batch_thread = t
+        t.start()
+        return [{
+            "name": "batch",
+            "success": True,
+            "message": f"已按 {len(batches)} 批启动 ({len(targets)} 个采集器, 每批≤{batch_size} 个)",
+        }]
 
     def cleanup_stuck_tasks(self):
         """清理所有卡死的任务 (线程已死但 status=running, 或已超时)
@@ -513,6 +579,10 @@ class SpiderTaskManager:
             running = sum(1 for t in self._tasks.values() if t["status"] == "running")
             if running > 0:
                 return  # 还有任务在跑, 不关
+            # 分批采集尚未全部结束 (批间空档) → 不能关代理, 否则下一批直连被拦
+            bt = getattr(self, "_batch_thread", None)
+            if bt is not None and bt.is_alive():
+                return
             from bid_collector.utils.proxy import proxy_rotator
             if proxy_rotator.is_enabled():
                 proxy_rotator.disable()

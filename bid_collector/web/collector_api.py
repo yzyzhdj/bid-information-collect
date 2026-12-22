@@ -68,7 +68,8 @@ def start_all():
         data = request.get_json(silent=True) or {}
         max_pages = data.get("max_pages", 5)
         start_date = data.get("start_date") or None
-        results = task_manager.start_all(max_pages, start_date=start_date)
+        batch_size = data.get("batch_size")
+        results = task_manager.start_all(max_pages, start_date=start_date, batch_size=batch_size)
         return jsonify({"code": 0, "message": "批量启动完成", "data": {"results": results}})
     except Exception as e:
         logger.error(f"start_all错误: {e}")
