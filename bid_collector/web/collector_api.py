@@ -95,12 +95,13 @@ def start_scheduler():
         # 优先 interval_minutes, 兼容 interval_hours
         interval_minutes = data.get("interval_minutes")
         interval_hours = data.get("interval_hours")
+        batch_size = data.get("batch_size")
         if interval_minutes is not None:
-            ok, msg = task_manager.start_scheduler(interval_minutes=int(interval_minutes))
+            ok, msg = task_manager.start_scheduler(interval_minutes=int(interval_minutes), batch_size=batch_size)
         elif interval_hours is not None:
-            ok, msg = task_manager.start_scheduler(interval_hours=float(interval_hours))
+            ok, msg = task_manager.start_scheduler(interval_hours=float(interval_hours), batch_size=batch_size)
         else:
-            ok, msg = task_manager.start_scheduler()  # 默认 60 分钟
+            ok, msg = task_manager.start_scheduler(batch_size=batch_size)  # 默认 60 分钟
         if ok:
             return jsonify({"code": 0, "message": msg})
         return jsonify({"code": 400, "message": msg}), 400
