@@ -78,6 +78,36 @@ class HubeiSpider(BaseSpider):
 
     # ---------- 工具 ----------
     @staticmethod
+    def _parse_xmba_detail(html):
+        """解析招标计划详情页 /jyxx/jsgcXmbaDetailNew (项目备案).
+
+        实测字段: 项目名称/项目代码/项目总投资(万元)/建设性质/项目地址/项目单位/建设规模内容
+        """
+        from bs4 import BeautifulSoup
+        soup = BeautifulSoup(html or "", "lxml")
+        info = {}
+        for tr in soup.find_all("tr"):
+            cells = [c.get_text(" ", strip=True) for c in tr.find_all(["td", "th"])]
+            if len(cells) < 2:
+                continue
+            for i in range(0, len(cells) - 1, 2):
+                label = cells[i].rstrip("：: ").strip()
+                value = cells[i + 1].strip()
+                if label and value and value != label:
+                    info.setdefault(label, value)
+
+        labels = ["项目名称", "项目代码", "项目总投资(万元)", "建设性质",
+                  "项目地址", "项目单位", "建设规模内容"]
+        lines = [f"{k}：{info[k]}" for k in labels if info.get(k)]
+        return {
+            "title": info.get("项目名称", ""),
+            "content": "\n".join(lines),
+            "buyer": info.get("项目单位", ""),
+            "budget": info.get("项目总投资(万元)", ""),
+            "project_number": info.get("项目代码", ""),
+        }
+
+    @staticmethod
     def _clean_html(html):
         if not html: return ""
         text = re.sub(r'<[^>]+>', '\n', html)
@@ -170,7 +200,11 @@ class HubeiSpider(BaseSpider):
                         continue
 
                     # URL (用 guid 构造)
-                    if guid:
+                    # 招标计划(jsgcXmbaListNew)的详情页是 /jyxx/jsgcXmbaDetailNew (项目备案)
+                    is_plan = (url_path == "/jyxxAjax/jsgcXmbaListNew")
+                    if is_plan and guid:
+                        url = f"{HB_BASE}/jyxx/jsgcXmbaDetailNew?guid={guid}"
+                    elif guid:
                         url = f"{HB_BASE}/jyxx/jsgcXmxxDetail?guid={guid}&isOther=false"
                     else:
                         url = f"{HB_BASE}/jyxx/jsgcXmxxDetail?title={title[:30]}"
@@ -183,6 +217,18 @@ class HubeiSpider(BaseSpider):
                     content = ""
                     if fm.get("content_html") and fm["content_html"] in it:
                         content = self._clean_html(it.get(fm["content_html"]) or "")
+
+                    # 招标计划: 列表不带正文, 需进详情页(项目备案)抓取
+                    plan_detail = {}
+                    if is_plan and guid:
+                        try:
+                            detail_html = self.request(url, verify=False)
+                            if detail_html:
+                                plan_detail = self._parse_xmba_detail(detail_html)
+                                if plan_detail.get("content"):
+                                    content = plan_detail["content"]
+                        except Exception as e:
+                            logger.debug(f"[{self.name}] 招标计划详情抓取失败: {e}")
 
                     # 其他字段
                     # jsgcZbggNew 有 bulletinIssueTime "20261213113017"
@@ -203,10 +249,12 @@ class HubeiSpider(BaseSpider):
                         "title": title,
                         "url": url,
                         "province": province,
-                        "project_number": project_number,
+                        "project_number": plan_detail.get("project_number") or project_number,
                         "publish_date": publish_date,
                         "content": content[:50000],
                         "bid_type": label,  # 分类标签
+                        "buyer": plan_detail.get("buyer") or None,
+                        "budget": (plan_detail.get("budget") + "万元") if plan_detail.get("budget") else None,
                         # 从 jsgcZbggNew 还能拿到
                         "deadline": self._parse_date(it.get("bulletinEndTime", "")),
                     }
