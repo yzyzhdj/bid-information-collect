@@ -26,10 +26,13 @@ import re
 from datetime import datetime, timedelta
 from urllib.parse import urljoin
 
+import urllib3
 from bs4 import BeautifulSoup
 from loguru import logger
 
 from bid_collector.spiders.base import BaseSpider, clean_content
+
+urllib3.disable_warnings()   # 本站请求统一 verify=False, 抑制多余警告
 
 SX_BASE = "https://www.sxggzyjy.cn"
 SX_SEARCH_API = SX_BASE + "/inteligentsearch_new/rest/esinteligentsearch/getFullTextDataNew"
@@ -165,6 +168,9 @@ class ShaanxiSpider(BaseSpider):
         super().__init__("陕西公共资源交易")
         self.source = "陕西省公共资源交易中心"
         self.source_url = "https://www.sxggzyjy.cn/"
+        # 该站无反爬, 直连最稳; 且服务器 CA 根证书不全,
+        # 走代理时还会叠加 ProxyError, 因此固定不走代理池 (下方请求统一 verify=False)
+        self._use_proxy = False
 
     # ---------- 抽象方法 (本采集器走搜索 API, 不走基类翻页流程) ----------
     def parse_list(self, html_or_dict): return []
@@ -223,7 +229,9 @@ class ShaanxiSpider(BaseSpider):
             "searchRange": [],
             "isBusiness": "1",
         }
-        text = self.request(SX_SEARCH_API, method="POST", json=body, encoding="utf-8")
+        # verify=False: 服务器 ca-certificates 缺中间 CA, 校验证书会报
+        # SSLCertVerificationError(unable to get local issuer certificate)
+        text = self.request(SX_SEARCH_API, method="POST", json=body, encoding="utf-8", verify=False)
         if not text:
             return None, 0
         try:
@@ -352,7 +360,7 @@ class ShaanxiSpider(BaseSpider):
 
     def _fetch_detail(self, url):
         try:
-            html = self.request(url)
+            html = self.request(url, verify=False)
             if not html:
                 return {}
             return self._parse_detail_html(html, url)
