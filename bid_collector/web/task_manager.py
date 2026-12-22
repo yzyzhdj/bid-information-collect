@@ -425,6 +425,8 @@ class SpiderTaskManager:
                 if idx < len(batches) and interval > 0:
                     time.sleep(interval)
             logger.info("[Task] 全部分批采集结束")
+            # 全部分批结束 → 立刻关闭代理, 避免空闲时刷新线程持续消耗额度
+            self._auto_disable_proxy()
 
         t = threading.Thread(target=coordinator, daemon=True, name="batch-collect")
         self._batch_thread = t
@@ -584,10 +586,14 @@ class SpiderTaskManager:
             if not PROXY_TOKEN:
                 return  # 未配置代理 token, 跳过
             from bid_collector.utils.proxy import proxy_rotator
+            # 关键: 无论这次是否需要自己 enable(), 都标记为"任务生命周期托管"
+            # 否则代理若是上一轮遗留的开启状态, 任务结束后不会被自动关闭, 持续烧额度
+            self._proxy_auto_enabled = True
             if not proxy_rotator.is_enabled():
                 proxy_rotator.enable()
-                self._proxy_auto_enabled = True
                 logger.info("[Proxy] 定时采集启动, 已自动开启代理")
+            else:
+                logger.info("[Proxy] 代理已处于开启状态, 本轮采集结束后将自动关闭")
         except Exception as e:
             logger.warning(f"[Proxy] 自动开启代理失败: {e}")
 
@@ -892,6 +898,8 @@ class SpiderTaskManager:
             # 主动 GC 释放 spider 运行期间累积的临时对象 (HTML/Session 等)
             gc.collect()
             _log_memory_usage()
+            # 若无其他任务在跑且不在分批中 → 关闭代理, 避免空闲时持续消耗额度
+            self._auto_disable_proxy()
 
         except Exception as e:
             import traceback as _tb
