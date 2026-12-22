@@ -59,6 +59,11 @@ CJGS_CATEGORYNUMS = [
     "002021002", "002019005", "002018005", "002020005",
 ]
 
+# 招标计划 的 categorynum 列表 (实测 002001006 = 招标计划)
+ZBJH_CATEGORYNUMS = [
+    "002001006",
+]
+
 SUBCATEGORY_MAP = {
     "jygg": {
         "nums": JYGG_CATEGORYNUMS,
@@ -75,6 +80,14 @@ SUBCATEGORY_MAP = {
         "category": "工程类",
         "notice_nature": "中标公示",
         "bid_phase": "中标",
+    },
+    "zbjh": {
+        "nums": ZBJH_CATEGORYNUMS,
+        "name": "招标计划",
+        "bid_type": "招标预告",
+        "category": "工程类",
+        "notice_nature": "招标预告",
+        "bid_phase": "招标",
     },
 }
 
@@ -93,7 +106,7 @@ class JiangxiSpider(BaseSpider):
             "Referer": "https://www.jxsggzy.cn/jyxx/trade.html",
             "Origin": "https://www.jxsggzy.cn",
         })
-        self.target_sub_codes = ["jygg", "cjgs"]
+        self.target_sub_codes = ["jygg", "cjgs", "zbjh"]
 
     # ----------------------------- 列表/详情同源 API -----------------------------
     def fetch_list(self, page=1, **kwargs):
@@ -1012,7 +1025,7 @@ class JiangxiSpider(BaseSpider):
             # 检查是否显式传入; 这里通过 __explicit_start 判断
             pass
         if sub_codes is None:
-            sub_codes = ["jygg", "cjgs"]
+            sub_codes = ["jygg", "cjgs", "zbjh"]
         self.target_sub_codes = sub_codes
 
         # 若调用方未传 start_date/end_date, 用 None (不传给 API, 即不限日期)
